@@ -29,7 +29,8 @@ def until(fn, sec=15):
             if v: return v
         except Exception: pass
         time.sleep(.2)
-    return fn()
+    try: return fn()
+    except Exception as e: print(str(e)[:300]); return False
 def ok(fn, m, sec=15):
     global n
     v = until(fn, sec) if callable(fn) else fn
@@ -38,6 +39,7 @@ def ok(fn, m, sec=15):
         sys.exit('✗ ' + m)
     n += 1; print('✓', m, flush=True)
 PAGES = []
+for e in 'abc': rest('DELETE', f'allowedUsers/{e}@example.com')  # 規則測試留下的名單
 with sync_playwright() as p:
     b = p.chromium.launch()
     def device():
