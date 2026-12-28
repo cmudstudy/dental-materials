@@ -18,8 +18,7 @@ URL = f'http://127.0.0.1:{srv.server_port}/'
 def rest(m, path, body=None):
     q = urllib.request.Request(FS + path, method=m, data=json.dumps(body).encode() if body else None, headers={'Authorization': 'Bearer owner', 'Content-Type': 'application/json'})
     with urllib.request.urlopen(q) as r: return json.loads(r.read() or b'{}')
-allow = lambda e: rest('PATCH', 'allowedUsers/' + e, {'fields': {'name': {'stringValue': e}}})
-docs = lambda uid, c: {d['name'].split('/')[-1]: d['fields'] for d in rest('GET', f'users/{uid}/{c}?pageSize=300').get('documents', [])}
+docs = lambda uid, c: {d['name'].split('/')[-1]: d['fields'] for d in rest('GET', f'dental/{uid}/{c}?pageSize=300').get('documents', [])}
 n = 0
 def until(fn, sec=15):
     end = time.time() + sec
@@ -39,7 +38,6 @@ def ok(fn, m, sec=15):
         sys.exit('✗ ' + m)
     n += 1; print('✓', m, flush=True)
 PAGES = []
-for e in 'abc': rest('DELETE', f'allowedUsers/{e}@example.com')  # 規則測試留下的名單
 with sync_playwright() as p:
     b = p.chromium.launch()
     def device():
@@ -65,8 +63,7 @@ with sync_playwright() as p:
     g.click('[data-act=guest]'); g.wait_for_selector('[data-act=new-item]'); g.click('[data-act=new-item]'); g.fill('[name=name]', 'Bur-A'); g.fill('[name=opening]', '5'); g.fill('[name=safe]', '2'); g.click('#item-form button.main')
     g.wait_for_selector('.items li'); g.click('[data-act=use1]'); ok(lambda: qty(g, 'Bur-A') == '4', '訪客模式能記')
     go(g, 'settings'); g.click('[data-act=to-login]'); ok(lambda: '1 個品項' in g.inner_text('.gate'), '登入畫面提到這台原本的紀錄')
-    login(g, 'a@example.com'); ok(lambda: '還沒開通' in g.inner_text('.gate') and 'a@example.com' in g.inner_text('.gate'), '不在名單會擋下並顯示 Gmail')
-    allow('a@example.com'); g.click('[data-act=reload]'); g.wait_for_selector('[data-act=move-go]'); g.click('[data-act=move-go]'); g.click('[data-act=move-clear]')
+    login(g, 'a@example.com'); g.wait_for_selector('[data-act=move-go]'); ok(lambda: not g.locator('.gate').count(), '不用名單，登入就能用'); g.click('[data-act=move-go]'); g.click('[data-act=move-clear]')
     go(g, 'stock'); ok(lambda: qty(g, 'Bur-A') == '4', '搬進帳號後庫存一樣')
     uid = g.evaluate('firebase.auth().currentUser.uid'); ok(lambda: len(docs(uid, 'items')) == 1 and len(docs(uid, 'txs')) == 1, '已經存進雲端自己的資料夾')
 
@@ -102,12 +99,11 @@ with sync_playwright() as p:
     ok(lambda: synced(h), '同步完成'); h.wait_for_timeout(6000); h.reload(); ok(lambda: synced(h), '重新打開')
     r = h.evaluate("import('./js/cloud.js').then(m=>m.status().reads)"); print('  重新打開讀取', r); ok(r['txs'] < len(docs(uid, 'txs')), '重新打開只讀最近有變動的')
 
-    # 7. 別人看不到、登出清乾淨、移出名單
-    allow('b@example.com'); c3, k = device(); login(k, 'b@example.com'); ok(lambda: '還沒有任何牙材' in k.inner_text('#view'), '別的帳號看不到我的資料')
+    # 7. 別人看不到、登出清乾淨
+    c3, k = device(); login(k, 'b@example.com'); ok(lambda: '還沒有任何牙材' in k.inner_text('#view'), '別的帳號看不到我的資料')
     go(h, 'settings'); h.click('[data-act=sign-out]'); h.click('[data-act=sign-out-go]'); ok(lambda: h.locator('[data-act=sign-in]').is_visible(), '登出回到登入畫面')
     ok(lambda: h.evaluate("indexedDB.databases().then(l=>!l.some(d=>d.name.startsWith('dental-materials-')))"), '登出會清掉這台的資料')
     login(h, 'a@example.com'); go(h, 'stock'); ok(lambda: qty(h, 'Bur-A') == '1', '再登入資料都回來')
     go(g, 'settings'); g.click('[data-act=wipe]'); g.click('[data-act=wipe-go]'); ok(lambda: '還沒有任何牙材' in h.inner_text('#view'), '清除全部會同步到其他裝置')
-    rest('DELETE', 'allowedUsers/a@example.com'); h.reload(); ok(lambda: '還沒開通' in h.inner_text('.gate'), '移出名單後就不能用')
     errs = [e for x in PAGES for e in x.errs]; ok(not errs, '沒有程式錯誤 ' + '; '.join(errs[:3])); b.close()
 print(f'\n同步測試全部通過，共 {n} 項')

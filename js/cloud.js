@@ -1,5 +1,5 @@
-// 雲端：Google 登入＋Firestore。資料在 users/<登入編號>/{items,txs,prefs}/<編號>。
-// 名單 allowedUsers/<小寫 Gmail> 裡的帳號才能用（在 Firebase 主控台加）。
+// 雲端：Google 登入＋Firestore。資料在 dental/<登入編號>/{items,txs,prefs}/<編號>。
+// 任何 Google 帳號都能登入，每個人只讀寫得到自己的那一份（規則在 firebase/firestore.rules）。
 // 只讀上次之後有變動的（updatedAt 是伺服器時間）；at 是修改那台裝置的時間，用來決定誰比較新。
 import * as Store from './store.js';
 let auth, fs, user = null, offs = [], turn = 0, pushing = false, err = '', timer, H = {}, queue = Promise.resolve();
@@ -20,13 +20,7 @@ export async function init(cfg, hooks) {
   Store.onWrite(push);
   addEventListener('online', () => { push(); tell(); }); addEventListener('offline', tell);
 }
-// 'yes'｜'no'｜'offline'
-export async function allowed() {
-  try { return (await fs.doc('allowedUsers/' + (user.email || '').toLowerCase()).get({ source: 'server' })).exists ? 'yes' : 'no'; }
-  catch (e) { return e?.code === 'permission-denied' ? 'no' : 'offline'; }
-}
-
-const col = c => fs.collection(`users/${user.uid}/${c}`);
+const col = c => fs.collection(`dental/${user.uid}/${c}`);
 export function start() {
   stop(); const me = turn; err = '';
   for (const c of Store.COLS) listen(c, me);
@@ -56,8 +50,9 @@ function listen(c, me) {
 }
 function fail(e, me, again) {
   if (me !== turn) return;
-  if (e?.code === 'permission-denied') return H.denied?.();
-  err = e?.code === 'resource-exhausted' ? '今天的免費雲端用量用完了，明天會自動繼續' : '同步暫時失敗，會自動再試';
+  err = e?.code === 'resource-exhausted' ? '今天的免費雲端用量用完了，明天會自動繼續'
+    : e?.code === 'permission-denied' ? '雲端還不讓這個帳號存取（Firebase 規則可能還沒發布），紀錄先留在這台，會自動再試'
+    : '同步暫時失敗，會自動再試';
   console.error(e); tell();
   setTimeout(() => { if (me === turn) again(); }, 30000);
 }

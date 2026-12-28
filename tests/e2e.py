@@ -5,8 +5,13 @@ from playwright.sync_api import sync_playwright
 import openpyxl
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(tempfile.mkdtemp()); OUT.mkdir(exist_ok=True)
+NOCFG = b"window.FIREBASE_CONFIG=null;"  # 這裡只測訪客模式，不連真的 Firebase；登入同步在 tests/firebase 用模擬器測
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path.split('?')[0].endswith('/js/firebase-config.js'):
+            self.send_response(200); self.send_header('Content-Type', 'text/javascript'); self.send_header('Content-Length', str(len(NOCFG))); self.end_headers(); self.wfile.write(NOCFG); return
+        super().do_GET()
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{srv.server_port}/"

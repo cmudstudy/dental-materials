@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -190,7 +190,6 @@ function vGate() {
   return `<div class="gate"><img src="icons/icon.svg" alt="" width="88" height="88">${{
     out: () => head('牙材管理', '用 Google 帳號登入，手機和電腦會看到同一份庫存。') + `<p class="err"${g.msg ? '' : ' hidden'}>${esc(g.msg)}</p><button class="btn main" data-act="sign-in"${sdkUp ? '' : ' disabled'}>${sdkUp ? '用 Google 帳號登入' : '準備登入中…'}</button>${G_BTN}${had}`,
     loading: () => head('登入中', '正在確認帳號…'),
-    denied: () => head('這個帳號還沒開通', '請把下面這個 Gmail 加進 Firebase 的 allowedUsers 名單，再按重新整理。') + `<p><b>${esc(g.email)}</b></p><button class="btn main" data-act="reload">重新整理</button><button class="btn" data-act="sign-out-go">換一個帳號</button>${G_BTN}`,
     error: () => head('現在不能登入', esc(g.msg)) + `<button class="btn main" data-act="reload">重新整理</button>${G_BTN}`,
   }[g.st]()}</div>`;
 }
@@ -220,13 +219,9 @@ const hooks = {
     if (!u) { const was = acct; acct = null; return setGate('out', was ? { msg: '登入已經過期，請再登入一次。還沒上傳的紀錄都留著。' } : { msg: gate?.msg }); }
     if (acct && acct.uid !== u.uid) acct = null;
     if (!acct) setGate('loading');
-    const a = await Cloud.allowed(); if (me !== userTurn) return;
-    if (a === 'no') { acct = null; return setGate('denied', { email: u.email }); }
-    if (a === 'offline' && !acct) return setGate('error', { msg: '第一次登入需要網路，連上網路後再重新整理。' });
     if (!acct) await useAccount(u);
     if (me === userTurn) Cloud.start();
   },
-  denied() { const e = acct?.email; Cloud.stop(); acct = null; setGate('denied', { email: e }); },
   signInError(m) { if (m && gate) setGate('out', { msg: m }); },
   status() { const l = $('#sync-line'); if (l) l.innerHTML = syncLine(); const d = !!Cloud.status().err !== !!$('#tabs .dot'); if (d && !gate && !sheet.open) { keepCart(); render(); } },
   ready() { if (!gate) { keepCart(); render(); } if (guestInfo && (guestInfo.items || guestInfo.txs) && ls.get('dm-moved:' + acct.uid) !== guestInfo.sig && !sheet.open) acts['move-ask'](); },
