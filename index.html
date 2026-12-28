@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>牙材庫存</title>
+<meta name="description" content="牙材與膠牙的庫存、購買與消耗紀錄">
+<meta name="theme-color" content="#e7eeec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1c1b" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="牙材庫存">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+</head>
+<body>
+<nav id="tabs" aria-label="主選單"></nav>
+<main id="view" tabindex="-1"></main>
+<button id="fab" type="button" data-act="record">記一筆</button>
+<dialog id="sheet"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>請開啟 JavaScript 才能使用。</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

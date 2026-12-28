@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""瀏覽器實測。用法：python3 tests/e2e.py [截圖資料夾]（需要 playwright、openpyxl）"""
+import functools, http.server, pathlib, re, sys, tempfile, threading
+from playwright.sync_api import sync_playwright
+import openpyxl
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(tempfile.mkdtemp()); OUT.mkdir(exist_ok=True)
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=str(ROOT)))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+URL = f"http://127.0.0.1:{srv.server_port}/"
+
+# 用原本試算表的格式做一份測試檔（含漏填編號、主檔沒有的品項）
+src = OUT / "src.xlsx"; wb = openpyxl.Workbook(); w = wb.active; w.title = "庫存總覽與耗材主檔"
+for r in [["編號","類別","品名","期初庫存","目前庫存","安全庫存警戒線","庫存狀態","存放位置","備註 / 保養禁忌"],
+          ["D-001","車針","Bur-FG330",0,0,3,"","A區 C1-R2","主力開擴用"],["D-002","車針","Bur-FG245",2,2,2,"","A區 C1-R4",""],
+          ["D-004","牙模耗材","上顎固位彈片 (OK)",2,2,2,"","工具箱夾層",""],["D-005","牙模耗材","下顎固位彈片 (UK)",0,0,2,"","工具箱夾層",""],["D-010","設備","全調節咬合器",1,1,None,"","手提收納箱",""]]: w.append(r)
+w = wb.create_sheet("購買與叫貨紀錄表")
+for r in [["購買日期","編號","品名","購買數量","單價 (TWD)","雜費","總金額 (TWD)","購買通路","窗口","付款狀態","到貨狀態","發票 / 收據備註"],[None]*12,
+          ["2026/12/16",None,"Bur-FG330",2,50,0,100,"中和",None,"已付款","已到貨",None],["2026/12/16",None,"Bur-FG245",2,50,0,100,"中和",None,"已付款","已到貨",None],
+          ["2026/11/02",None,"Bur-SF41",3,45,0,135,"中和",None,"已付款","已到貨",None],["2026/12/20","D-005","下顎固位彈片 (UK)",3,270,60,870,"團購",None,"未付款","預訂中",None]]: w.append(r)
+w = wb.create_sheet("日常領用與消耗紀錄表")
+for r in [["日期","編號","品名","消耗數量","操作項目說明"],["2026/12/16",None,"Bur-FG245",1,"練習"],["看不懂",None,"Bur-FG245",1,"壞日期"]]: w.append(r)
+wb.save(src)
+
+n = 0
+def ok(c, m):
+    global n
+    assert c, "✗ " + m
+    n += 1; print("✓", m)
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    cx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True, locale="zh-TW", timezone_id="Asia/Taipei", accept_downloads=True)
+    g = cx.new_page(); errs = []
+    g.on("pageerror", lambda e: errs.append(str(e))); g.on("console", lambda m: m.type == "error" and errs.append(m.text))
+    g.set_default_timeout(6000)
+    shot = lambda k: g.screenshot(path=str(OUT / f"{k}.png"))
+    go = lambda t: (g.click(f"#tabs a[href='#{t}']"), g.wait_for_timeout(120))
+    act = lambda a, x="": g.click(f"[data-act='{a}']{x}")
+    qty = lambda name: g.locator(".items li", has_text=name).locator(".qty b").inner_text()
+    wait_txt = lambda t: g.wait_for_selector(f"text={t}")
+    noover = lambda k: ok(g.evaluate("document.documentElement.scrollWidth<=innerWidth"), f"{k} 沒有橫向溢出")
+    g.goto(URL); wait_txt("還沒有任何牙材"); shot("01-empty"); ok(True, "空白開始")
+
+    # 記一筆：順便建立品項
+    act("record"); g.fill("#pq", "Bur-FG271"); act("create"); g.fill("[name=nunit]", "支"); g.fill("[name=nsafe]", "2"); act("create-ok")
+    g.click("label:has(input[value=in])"); g.fill("[name=qty]", "3"); g.fill("[name=price]", "50"); g.fill("[name=vendor]", "中和"); g.fill("#rec [name=date]", "2026-12-16")
+    ok("庫存 0 → 3" in g.inner_text("#after") and "NT$150" in g.inner_text("#after"), "即時顯示庫存與金額"); shot("02-record")
+    g.click("#rec button.main"); wait_txt("已記：Bur-FG271 新增 3"); ok(qty("Bur-FG271") == "3", "新增後庫存 3")
+    act("use1"); wait_txt("剩 2"); ok(qty("Bur-FG271") == "2", "用 1 後庫存 2"); g.click("#toast button >> text=復原"); g.wait_for_timeout(150); ok(qty("Bur-FG271") == "3", "復原後 3")
+    g.locator(".items .name").first.click(); act("record", "[data-type=adjust]"); g.fill("[name=qty]", "1"); ok("3 → 1" in g.inner_text("#after"), "盤點預覽"); g.click("#rec button.main"); g.wait_for_timeout(200); ok(qty("Bur-FG271") == "1", "盤點後 1")
+    g.click("#fab"); g.click("#pick [data-act=pick]"); g.fill("[name=qty]", "5"); ok("變成負的" in g.inner_text("#after"), "超用會提醒"); g.fill("[name=qty]", "abc"); g.click("#rec button.main"); ok("大於 0" in g.inner_text("#rec .err"), "擋下亂填的數量"); act("close")
+
+    # 匯入原表
+    go("settings")
+    def imp(f, go=True):
+        with g.expect_file_chooser() as fc: g.click("#view [data-act=import]")
+        fc.value.set_files(str(f)); g.wait_for_selector("[data-act=import-go]")
+        t = g.inner_text("#sheet")
+        if go: g.click("[data-act=import-go]"); g.wait_for_timeout(300)
+        return t
+    t = imp(src, False); shot("03-import"); ok("Bur-SF41" in t and "看不懂" in t, "匯入預覽：補建品項、列出看不懂的列"); act("import-go"); g.wait_for_timeout(300)
+    go("stock"); ok((qty("Bur-FG330"), qty("Bur-FG245"), qty("Bur-SF41"), qty("下顎固位彈片")) == ("2", "3", "3", "0"), "漏填編號也算對庫存"); shot("04-stock"); g.screenshot(path=str(OUT/"04b-stock-full.png"), full_page=True); noover("庫存")
+    ok("未到貨" in g.inner_text("#list"), "未到貨不算進庫存"); act("coming"); act("arrive"); g.wait_for_timeout(200); shot("05-item"); act("close"); ok(qty("下顎固位彈片") == "3", "到貨後加進庫存")
+    go("settings"); t = imp(src, False); ok("沒有要匯入的內容" in t, "同一份檔案重複匯入不會重複"); act("close")
+
+    # 膠牙
+    go("teeth"); shot("06-teeth0"); act("tmode", "[data-v=in]")
+    for k, c in ((36, 5), (46, 5), (16, 3), (11, 2), (21, 2)):
+        for _ in range(c): g.click(f".t[data-n='{k}'] .n", force=True)
+    g.fill("#cart [name=price]", "75"); g.fill("#cart [name=vendor]", "諾保科"); act("cart-less", "[data-n='21']"); ok(g.input_value("#cart [name=price]") == "75", "點牙位不會清掉已填欄位"); shot("07-teeth-cart")
+    g.click("#cart button.main"); wait_txt("新增 16 顆"); act("tmode", "[data-v=out]")
+    for k in (36, 36, 36, 36, 46, 21): g.click(f".t[data-n='{k}'] .n", force=True)
+    g.click("#cart button.main"); wait_txt("消耗 6 顆"); ok([g.text_content(f".t[data-n='{k}'] .n") for k in (36, 46, 16, 11, 21)] == ["1", "4", "3", "2", "0"], "每顆牙分開計數")
+    act("tooth-safe"); g.fill("[name=safe]", "2"); g.click("#tsafe button.main"); g.wait_for_timeout(400); shot("08-teeth"); ok("3 個牙位要補" in g.inner_text(".mid"), "膠牙警戒線"); g.evaluate("scrollTo(0,0)"); shot("08-teeth"); noover("膠牙")
+    g.screenshot(path=str(OUT/"08b-teeth-full.png"), full_page=True)
+    g.click(".t[data-n='36'] .n", force=True); shot("09-tooth"); ok("左下第一大臼齒" in g.inner_text("#sheet"), "牙位名稱"); act("close")
+    go("log"); shot("10-log"); noover("紀錄"); g.fill("#lq", "諾保科"); shot("10b-log"); ok(g.locator(".log li").count() == 5, "搜尋紀錄")
+    g.fill("#lq", ""); g.locator(".log button", has_text="Bur-SF41").click(); g.fill("[name=qty]", "4"); g.click("#rec button.main"); g.wait_for_timeout(200); go("stock"); ok(qty("Bur-SF41") == "4", "修改紀錄會重算庫存")
+    go("stats"); g.screenshot(path=str(OUT/"11-stats.png"), full_page=True); noover("統計"); spend = g.inner_text(".figs dd >> nth=0")
+    ok(spend == "NT$" + f"{150+100+100+180+870+75*16:,}", f"花費總額正確 {spend}")
+
+    # 匯出 → 清除 → 匯入，要完全一樣
+    go("settings"); shot("12-settings"); snap = lambda: g.evaluate("""async()=>{const s=await import('./js/store.js'),m=await import('./js/model.js');const i=m.live(s.state.items),t=m.live(s.state.txs),k=m.stockMap(i,t);
+      const n=o=>Object.fromEntries(Object.entries(o).filter(([k,v])=>v!==''&&v!=null&&!['createdAt','updatedAt','deleted'].includes(k)).sort());
+      return JSON.stringify([i.map(x=>[n(x),k.get(x.id)]).sort((a,b)=>a[0].id<b[0].id?-1:1),t.map(n).sort((a,b)=>a.id<b.id?-1:1)])}""")
+    before = snap()
+    with g.expect_download() as d: g.click("#view [data-act=export]")
+    exp = OUT / "export.xlsx"; d.value.save_as(exp); ok(re.match(r"牙材庫存_\d{8}\.xlsx", d.value.suggested_filename), "匯出檔名")
+    act("wipe"); act("wipe-go"); g.wait_for_timeout(200); go("stock"); ok("還沒有任何牙材" in g.inner_text("#view"), "清除全部")
+    go("settings"); imp(exp); after = snap(); (OUT/"a.json").write_text(before); (OUT/"b.json").write_text(after); ok(before == after, "匯出再匯入完全一致")
+    # 在 Excel 裡改：複製一列、改一個數量
+    wb = openpyxl.load_workbook(exp); w = wb["日常領用與消耗紀錄表"]; row = [c.value for c in w[2]]; w.append(row); w = wb["庫存總覽與耗材主檔"]
+    for r in w.iter_rows(min_row=2):
+        if r[2].value == "Bur-FG330": r[8].value = 1
+    wb.save(OUT/"edit.xlsx"); t = imp(OUT/"edit.xlsx"); ok(re.search(r"更新品項\s*1", t) and re.search(r"新紀錄\s*1", t), "Excel 改過再匯入：更新 1、新增 1"); act("undo-ask"); act("undo-import"); g.wait_for_timeout(200); ok(snap() == before, "復原上次匯入")
+    # 整份取代
+    with g.expect_file_chooser() as fc: g.click("#view [data-act=import]")
+    fc.value.set_files(str(src)); g.wait_for_selector("[data-act=import-go]"); g.click("label:has(input[value=replace])"); act("import-go"); g.wait_for_timeout(300); go("stock"); ok(g.locator(".items li").count() == 6 and "FG271" not in g.inner_text("#view"), "整份取代"); g.click("#toast button >> text=復原"); g.wait_for_timeout(200); ok(snap() == before, "取代後復原")
+    # 重新整理、離線
+    g.evaluate("navigator.serviceWorker.ready"); g.wait_for_timeout(800); cx.set_offline(True); srv_off = True; g.reload(); g.wait_for_selector(".items li"); ok(snap() == before, "離線重新整理資料還在")
+    go("settings")
+    with g.expect_download() as d: g.click("#view [data-act=export]")
+    d.value.save_as(OUT/"off.xlsx"); ok(True, "離線也能匯出"); cx.set_offline(False)
+    ms = []; g.evaluate("location.hash='stock'"); g.click("#fab"); g.click("#rec [data-act=save-next]"); ok("先選一個品項" in g.inner_text("#rec .err"), "沒選品項會提示"); act("close")
+    act("theme", "[data-v=dark]") if g.locator("[data-act=theme]").count() else (go("settings"), act("theme", "[data-v=dark]")); go("teeth"); shot("13-dark-teeth"); go("stock"); shot("14-dark-stock")
+    g.evaluate("localStorage.removeItem('theme');delete document.documentElement.dataset.theme"); g.set_viewport_size({"width": 1280, "height": 860})
+    for t in ("stock", "teeth", "stats"): go(t); shot("20-desk-" + t); noover("桌機 " + t)
+    g.set_viewport_size({"width": 340, "height": 700})
+    for t in ("stock", "teeth", "log", "stats", "settings"): go(t); noover("小手機 " + t)
+    ok(not errs, "沒有程式錯誤 " + "; ".join(errs[:3])); b.close()
+print(f"\n全部通過，共 {n} 項")
