@@ -30,16 +30,16 @@ function layout(list, low) {
 const POS = [...layout(UPPER, false), ...layout(LOWER, true)];
 const f = v => v.toFixed(1);
 
-// info(n) → {stock, status, pending}
-export function archSVG(info, sel) {
+// info(n) → {stock, status, pending}；pre 是牙位前面的廠別代號（O、T）
+export function archSVG(info, sel, pre = '') {
   const arc = (cy, s) => `<path class="gumline" d="M${CX - A},${cy}A${A},${B} 0 0 ${s < 0 ? 1 : 0} ${CX + A},${cy}"/>`;
   return `<svg viewBox="0 0 360 520" role="group" aria-label="牙位圖">${arc(CY[0], -1)}${arc(CY[1], 1)}${POS.map(p => {
     const i = info(p.n), [d, fis] = shape(p.n, p.w), cls = i.status === 'out' ? 'out' : i.stock <= 0 ? 'empty' : i.status === 'low' ? 'low' : '';
-    const lab = `${p.n} ${toothName(p.n)}，庫存 ${i.stock} 顆，${STATUS_LABEL[i.status]}${i.pending ? `，這次 ${i.pending} 顆` : ''}`;
+    const lab = `${pre}${p.n} ${toothName(p.n)}，庫存 ${i.stock} 顆，${STATUS_LABEL[i.status]}${i.pending ? `，這次 ${i.pending} 顆` : ''}`;
     return `<g class="t ${cls}${sel === p.n ? ' sel' : ''}" role="button" tabindex="0" data-act="tooth" data-n="${p.n}" aria-label="${lab}">
 <circle cx="${f(p.x + p.nx * 8)}" cy="${f(p.y + p.ny * 8)}" r="21" fill="transparent"/>
 <g transform="translate(${f(p.x)} ${f(p.y)}) rotate(${f(p.rot)})"><path class="body" d="${d}"/>${fis && i.stock > 0 ? `<path class="fis" d="${fis}"/>` : ''}</g>
-<text class="n" x="${f(p.x)}" y="${f(p.y)}">${i.stock}</text><text class="id" x="${f(p.x + p.nx * 32)}" y="${f(p.y + p.ny * 31)}">${p.n}</text>
+<text class="n" x="${f(p.x)}" y="${f(p.y)}">${i.stock}</text><text class="id" x="${f(p.x + p.nx * 32)}" y="${f(p.y + p.ny * 31)}">${pre}${p.n}</text>
 ${i.pending ? `<g class="badge"><circle cx="${f(p.x - p.nx * 22)}" cy="${f(p.y - p.ny * 22)}" r="10"/><text x="${f(p.x - p.nx * 22)}" y="${f(p.y - p.ny * 22)}">${i.pending}</text></g>` : ''}</g>`;
   }).join('')}</svg>`;
 }

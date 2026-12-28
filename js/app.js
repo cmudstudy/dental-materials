@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -17,7 +17,7 @@ const sheet = $('#sheet'), view = $('#view');
 /* ---------- 衍生資料 ---------- */
 let D;
 function derive() {
-  const items = M.live(state.items), txs = M.live(state.txs), sm = M.stockMap(items, txs);
+  const items = M.live(state.items).map(i => M.isTooth(i) ? { ...i, maker: M.makerOf(i), name: '膠牙 ' + M.toothLabel(i) } : i), txs = M.live(state.txs), sm = M.stockMap(items, txs);
   const byId = new Map(items.map(i => [i.id, i]));
   const stock = id => sm.get(id) || { stock: 0, coming: 0, used: 0 };
   const status = i => M.statusOf(i, stock(i.id).stock);
@@ -26,8 +26,11 @@ function derive() {
 }
 const cats = () => { const own = [...new Set(D.goods.map(i => i.cat))]; return [...M.DEFAULT_CATS.filter(c => own.includes(c)), ...own.filter(c => !M.DEFAULT_CATS.includes(c))]; };
 const vendors = () => [...new Set(D.txs.filter(t => t.vendor).sort(M.sortTx).map(t => t.vendor))].slice(0, 20);
-const tooth = n => D.byId.get(M.toothId(n)) || M.makeTooth(n);
-const newTooth = i => ({ ...i, safe: i.safe ?? Store.pref('toothSafe') }); // 第一次記到的牙位才套用共用警戒線
+const tooth = (n, m = ui.maker) => D.byId.get(M.toothId(n, m)) || M.makeTooth(n, m);
+const getItem = id => D.byId.get(id) || M.toothFromId(id);
+const tName = i => M.isTooth(i) ? `膠牙 ${M.toothLabel(i)} ${M.toothName(i.tooth)}` : i.name;
+const tTitle = i => `${M.MAKERS[M.makerOf(i)]} ${M.toothLabel(i)} ${M.toothName(i.tooth)}`;
+const newTooth = i => ({ ...i, safe: i.safe ?? Store.pref(M.safeKey(M.makerOf(i))) }); // 第一次記到的牙位才套用該廠的警戒線
 
 /* ---------- 分頁 ---------- */
 const TABS = [
@@ -37,7 +40,7 @@ const TABS = [
   ['stats', '統計', '<path d="M5 20v-7M12 20V5M19 20v-11"/>'],
   ['settings', '設定', '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>'],
 ];
-const ui = { q: '', cat: '', st: '', mode: 'view', cart: new Map(), cartDate: '', logType: '', logQ: '', logLimit: 80, period: '6', sel: null };
+const ui = { q: '', cat: '', st: '', mode: 'view', cart: new Map(), cartDate: '', logType: '', logQ: '', logLimit: 80, period: '6', sel: null, maker: 'O' };
 const tab = () => { const h = location.hash.slice(1); return TABS.some(t => t[0] === h) ? h : 'stock'; };
 let lastTab;
 function render() {
@@ -77,7 +80,7 @@ function vStock() {
   return `<div class="top"><h1>庫存</h1><button class="link" data-act="new-item">新增品項</button></div>${backupHint()}
 <div class="panel pad"><div class="dist" aria-hidden="true">${['out', 'low', 'ok', 'idle'].map(k => n[k] ? `<i class="${k}" style="flex:${n[k]}"></i>` : '').join('')}</div>
 <div class="chips" role="group" aria-label="依狀態篩選">${['out', 'low', 'ok', 'idle'].map(k => k === 'idle' && !n[k] ? '' : `<button data-act="st" data-v="${k}" aria-pressed="${ui.st === k}">${badge(k)}<b>${n[k]}</b></button>`).join('')}</div>
-${tn.length || coming ? `<p class="small" style="margin-top:12px">${tn.length ? `膠牙有 ${tn.length} 個牙位要補：<a class="link" href="#teeth">${tn.slice(0, 6).map(i => i.tooth).join('、')}${tn.length > 6 ? '…' : ''}</a>　` : ''}${coming ? `<button class="link" data-act="coming">${coming} 項還沒到貨</button>` : ''}</p>` : ''}</div>
+${tn.length || coming ? `<p class="small" style="margin-top:12px">${tn.length ? `膠牙有 ${tn.length} 個牙位要補：<a class="link" href="#teeth">${tn.slice(0, 6).map(M.toothLabel).join('、')}${tn.length > 6 ? '…' : ''}</a>　` : ''}${coming ? `<button class="link" data-act="coming">${coming} 項還沒到貨</button>` : ''}</p>` : ''}</div>
 ${need.length ? `<section><h2 style="margin-bottom:8px">要補貨</h2><ul class="panel need">${need.slice(0, 5).map(i => `<li><button class="name" style="text-align:left;font-weight:600" data-act="item" data-id="${esc(i.id)}">${esc(i.name)}</button><span class="small">剩 <b class="${D.stock(i.id).stock <= 0 ? 'neg' : ''}">${nf(D.stock(i.id).stock)}</b>，警戒線 ${nf(i.safe)}</span><button class="btn sm" data-act="record" data-type="in" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 新增">新增</button></li>`).join('')}${need.length > 5 ? `<li><button class="link" style="text-align:left" data-act="need-all">看全部 ${need.length} 項</button></li>` : ''}</ul></section>` : ''}
 <section id="all"><h2 style="margin-bottom:8px">全部品項</h2><input type="search" id="q" placeholder="找品名、規格、存放位置" aria-label="搜尋品項" value="${esc(ui.q)}">
 <div class="chips scroll" style="margin-top:10px" role="group" aria-label="依類別篩選"><button data-act="cat" data-v="" aria-pressed="${!ui.cat}">全部</button>${cats().map(c => `<button data-act="cat" data-v="${esc(c)}" aria-pressed="${ui.cat === c}">${esc(c)}</button>`).join('')}</div>
@@ -97,16 +100,19 @@ function backupHint() {
 
 /* ---------- 膠牙 ---------- */
 function vTeeth() {
-  const list = M.TEETH.map(tooth), total = list.reduce((a, i) => a + D.stock(i.id).stock, 0);
-  const need = list.filter(i => ['out', 'low'].includes(D.status(i))), rec = ui.mode !== 'view';
+  const m = ui.maker, sum = k => M.TEETH.reduce((a, n) => a + D.stock(M.toothId(n, k)).stock, 0);
+  const list = M.TEETH.map(n => tooth(n)), total = sum(m), other = m === 'O' ? 'T' : 'O';
+  const needOf = k => M.TEETH.map(n => tooth(n, k)).filter(i => D.byId.has(i.id) && ['out', 'low'].includes(D.status(i)));
+  const need = needOf(m), rec = ui.mode !== 'view';
   const pend = [...ui.cart.values()].reduce((a, b) => a + b, 0);
   const shown = list.filter(i => D.byId.has(i.id) && (D.stock(i.id).stock || D.stock(i.id).used || D.stock(i.id).coming || i.safe != null));
   return `<div class="top"><h1>膠牙</h1><button class="link" data-act="tooth-safe">設定警戒線</button></div>
+<div class="seg maker" role="group" aria-label="廠別" style="max-width:420px;margin-bottom:10px">${Object.entries(M.MAKERS).map(([k, n]) => `<button data-act="tmaker" data-v="${k}" aria-pressed="${m === k}">${n} ${k}${needOf(k).length ? `<i class="dot" aria-label="${n}有牙位要補"></i>` : ''}</button>`).join('')}</div>
 <div class="seg" role="group" aria-label="模式" style="max-width:420px;margin-bottom:16px">${[['view', '看庫存'], ['out', '記消耗'], ['in', '記新增']].map(([k, n]) => `<button data-act="tmode" data-v="${k}" aria-pressed="${ui.mode === k}">${n}</button>`).join('')}</div>
-<div class="teethgrid"><div><div class="arch">${archSVG(n => { const i = tooth(n); return { stock: D.stock(i.id).stock, status: D.status(i), pending: ui.cart.get(n) }; }, ui.sel)}
-<div class="mid">${rec ? `<span class="muted small">點牙位，點一下加 1</span><b>${pend}</b><span class="muted small">這次要${ui.mode === 'in' ? '新增' : '消耗'}的顆數</span>` : `<span class="muted small">庫存共</span><b>${nf(total)}</b><span class="muted small">顆</span>${need.length ? `<span class="st ${need.some(i => D.status(i) === 'out') ? 'out' : 'low'}" style="margin-top:4px">${need.length} 個牙位要補</span>` : ''}`}</div>
+<div class="teethgrid"><div><div class="arch">${archSVG(n => { const i = tooth(n); return { stock: D.stock(i.id).stock, status: D.status(i), pending: ui.cart.get(m + n) }; }, ui.sel, m)}
+<div class="mid">${rec ? `<span class="muted small">點牙位，點一下加 1</span><b>${pend}</b><span class="muted small">這次要${ui.mode === 'in' ? '新增' : '消耗'}的顆數</span>` : `<span class="muted small">${M.MAKERS[m]} ${m} 庫存共</span><b>${nf(total)}</b><span class="muted small">顆，${M.MAKERS[other]} ${other} 有 ${nf(sum(other))} 顆</span>${need.length ? `<span class="st ${need.some(i => D.status(i) === 'out') ? 'out' : 'low'}" style="margin-top:4px">${need.length} 個牙位要補</span>` : ''}`}</div>
 <span class="side" style="left:0">右</span><span class="side" style="right:0">左</span></div></div>
-<div>${rec ? cartForm() : `<h2 style="margin-bottom:8px">各牙位</h2>${shown.length ? `<div class="panel" style="overflow-x:auto"><table><tr><th>牙位</th><th class="r">庫存</th><th class="r">已用</th><th class="r">警戒線</th><th>狀態</th></tr>${shown.map(i => { const s = D.stock(i.id); return `<tr><td><button class="link" data-act="tooth" data-n="${i.tooth}">${i.tooth}</button> <span class="small muted tn">${M.toothName(i.tooth)}</span></td><td class="r"><b>${nf(s.stock)}</b>${s.coming ? `<br><span class="small muted">未到 ${nf(s.coming)}</span>` : ''}</td><td class="r">${nf(s.used)}</td><td class="r">${i.safe ?? '無'}</td><td>${badge(D.status(i))}</td></tr>`; }).join('')}</table></div>` : `<div class="panel empty"><h2>還沒有膠牙紀錄</h2><p>買了膠牙就按「記新增」，在圖上點牙位，一次可以記好幾顆。</p><div class="row"><button class="btn main" data-act="tmode" data-v="in">記新增</button></div></div>`}`}</div></div>`;
+<div>${rec ? cartForm() : `<h2 style="margin-bottom:8px">${M.MAKERS[m]}各牙位</h2>${shown.length ? `<div class="panel" style="overflow-x:auto"><table><tr><th>牙位</th><th class="r">庫存</th><th class="r">已用</th><th class="r">警戒線</th><th>狀態</th></tr>${shown.map(i => { const s = D.stock(i.id); return `<tr><td><button class="link" data-act="tooth" data-n="${i.tooth}">${M.toothLabel(i)}</button> <span class="small muted tn">${M.toothName(i.tooth)}</span></td><td class="r"><b>${nf(s.stock)}</b>${s.coming ? `<br><span class="small muted">未到 ${nf(s.coming)}</span>` : ''}</td><td class="r">${nf(s.used)}</td><td class="r">${i.safe ?? '無'}</td><td>${badge(D.status(i))}</td></tr>`; }).join('')}</table></div>` : `<div class="panel empty"><h2>還沒有${M.MAKERS[m]}膠牙紀錄</h2><p>買了膠牙就按「記新增」，在圖上點牙位，一次可以記好幾顆。上面可以切換原廠 O、副廠 T，同一次可以兩廠混著記。</p><div class="row"><button class="btn main" data-act="tmode" data-v="in">記新增</button></div></div>`}`}</div></div>`;
 }
 function cartForm() {
   const buy = ui.mode === 'in', n = [...ui.cart.values()].reduce((a, b) => a + b, 0);
@@ -150,7 +156,7 @@ function vStats() {
   if (n !== 1) { if (n) for (let k = 1 - n; k <= 0; k++) ms.push(M.addMonths(now, k)); else { const ks = [...s.months.keys()].sort(); if (ks.length) for (let m = ks[0]; m <= (ks.at(-1) > now ? ks.at(-1) : now); m = M.addMonths(m, 1)) ms.push(m); ms = ms.slice(-24); } }
   const vals = ms.map(m => s.months.get(m) || 0), mx = Math.max(...vals, 1);
   const bars = (l, name, unit) => { const m = l[0]?.[1] || 1; return `<ul class="bars">${l.map(([k, v]) => `<li><span>${esc(name(k))}</span><b>${unit(k, v)}</b><i style="width:${v / m * 100}%"></i></li>`).join('')}</ul>`; };
-  const nm = k => { const i = D.byId.get(k); return M.isTooth(i) ? `膠牙 ${i.tooth} ${M.toothName(i.tooth)}` : i.name; };
+  const nm = k => tName(D.byId.get(k));
   const skip = Math.ceil(ms.length / 12);
   return head + `<section class="panel pad"><dl class="figs" style="margin:0"><div><dt>花費</dt><dd>${money(s.spend)}</dd></div>${s.unpaid ? `<div><dt>其中還沒付款</dt><dd class="neg">${money(s.unpaid)}</dd></div>` : ''}<div><dt>消耗數量</dt><dd>${nf(s.usedTotal)}</dd></div></dl></section>
 ${ms.length > 1 ? `<section class="panel pad"><h2>每月花費</h2><div class="cols">${ms.map((m, k) => `<div tabindex="0" class="${vals[k] && (ms.length <= 6 || vals[k] === mx) ? '' : 'tip'}" aria-label="${m} ${money(vals[k])}"><i style="height:${vals[k] / mx * 100}%"><em>${money(vals[k])}</em></i></div>`).join('')}</div><div class="xl" aria-hidden="true">${ms.map((m, k) => `<span>${k % skip ? '' : `${+m.slice(5)}月${m.endsWith('-01') || !k ? `<br>${m.slice(0, 4)}` : ''}`}</span>`).join('')}</div>
@@ -251,11 +257,11 @@ const hush = () => { clearTimeout(toastT); $('#toast').innerHTML = ''; };
 const undoTx = l => () => put({ txs: l.map(t => ({ ...t, deleted: true })) });
 
 function itemSheet(id) {
-  const i = D.byId.get(id) || (id.startsWith('T') && tooth(+id.slice(1))); if (!i) return;
+  const i = getItem(id); if (!i) return;
   const s = D.stock(i.id), st = D.status(i), T = M.isTooth(i), hist = D.txs.filter(t => t.itemId === i.id).sort(M.sortTx);
   const wait = hist.filter(t => t.type === 'in' && (t.arrived || '已到貨') !== '已到貨');
-  const info = [['編號', T ? '' : i.code], ['類別', T ? '' : i.cat], ['品牌', i.brand], ['規格', i.spec], ['存放位置', i.loc], ['警戒線', i.safe ?? '不提醒'], ['備註', i.note]].filter(x => x[1] !== '' && x[1] != null);
-  show(T ? `${i.tooth} ${M.toothName(i.tooth)}` : i.name, `<div><div class="big"><div><b class="${s.stock <= 0 && st === 'out' ? 'neg' : ''}">${nf(s.stock)}</b> ${esc(i.unit || '')}</div>${badge(st)}</div><div style="margin-top:12px">${gauge(i, st)}</div>${s.stock < 0 ? '<p class="err" style="margin-top:10px">帳面變成負的，表示有新增沒記到。數一下實際數量再按「盤點」。</p>' : ''}</div>
+  const info = [['廠別', T ? M.MAKERS[M.makerOf(i)] : ''], ['編號', T ? '' : i.code], ['類別', T ? '' : i.cat], ['品牌', i.brand], ['規格', i.spec], ['存放位置', i.loc], ['警戒線', i.safe ?? '不提醒'], ['備註', i.note]].filter(x => x[1] !== '' && x[1] != null);
+  show(T ? tTitle(i) : i.name, `<div><div class="big"><div><b class="${s.stock <= 0 && st === 'out' ? 'neg' : ''}">${nf(s.stock)}</b> ${esc(i.unit || '')}</div>${badge(st)}</div><div style="margin-top:12px">${gauge(i, st)}</div>${s.stock < 0 ? '<p class="err" style="margin-top:10px">帳面變成負的，表示有新增沒記到。數一下實際數量再按「盤點」。</p>' : ''}</div>
 <div class="row"><button class="btn main grow" data-act="record" data-type="out" data-id="${esc(i.id)}">消耗</button><button class="btn main grow" data-act="record" data-type="in" data-id="${esc(i.id)}">新增</button><button class="btn grow" data-act="record" data-type="adjust" data-id="${esc(i.id)}">盤點</button></div>
 ${wait.length ? `<div><h3 class="lab">還沒到貨</h3><ul class="panel need" style="border-color:var(--line)">${wait.map(t => `<li><span>${dayLabel(t.date)}，${nf(t.qty)} ${esc(i.unit || '')}，${esc(t.arrived)}</span><span></span><button class="btn sm" data-act="arrive" data-id="${esc(t.id)}">到貨了</button></li>`).join('')}</ul></div>` : ''}
 <dl class="info">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div><button class="link" data-act="edit-item" data-id="${esc(i.id)}">${T ? '修改警戒線與備註' : '修改品項'}</button></div>
@@ -263,9 +269,9 @@ ${wait.length ? `<div><h3 class="lab">還沒到貨</h3><ul class="panel need" st
 }
 
 function itemForm(id) {
-  const i = id ? D.byId.get(id) || tooth(+id.slice(1)) : { cat: ui.cat || '', opening: '', safe: '', unit: '' }, T = M.isTooth(i);
+  const i = id ? getItem(id) : { cat: ui.cat || '', opening: '', safe: '', unit: '' }, T = M.isTooth(i);
   const f = (n, l, v, x = '') => `<label class="f"><span>${l}</span><input name="${n}" value="${esc(v ?? '')}" ${x} autocomplete="off"></label>`;
-  show(T ? `${i.tooth} ${M.toothName(i.tooth)}` : id ? '修改品項' : '新增品項', `<form id="item-form" data-id="${esc(id || '')}" style="display:grid;gap:14px">
+  show(T ? tTitle(i) : id ? '修改品項' : '新增品項', `<form id="item-form" data-id="${esc(id || '')}" style="display:grid;gap:14px">
 ${T ? '' : f('name', '品名', i.name, 'required maxlength="80"') + `<div class="f"><span>類別</span><input name="cat" list="cats" value="${esc(i.cat)}" placeholder="選一個，或自己打新的" autocomplete="off"><datalist id="cats">${[...new Set([...M.DEFAULT_CATS, ...cats()])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>`}
 <div class="grid2">${f('opening', id ? '期初庫存' : '目前有幾個', i.opening, 'inputmode="decimal" placeholder="0"')}${f('safe', '警戒線', i.safe, 'inputmode="decimal" placeholder="空白就不提醒"')}${T ? '' : f('unit', '單位', i.unit, 'placeholder="支、顆、片"') + f('loc', '存放位置', i.loc) + f('brand', '品牌', i.brand) + f('spec', '規格', i.spec)}</div>
 <p class="muted small" style="margin-top:-6px">庫存等於或低於警戒線時，會列在「要補貨」。${id ? '期初庫存是開始記錄前就有的數量，要改現在的數量請用盤點。' : ''}</p>
@@ -276,7 +282,7 @@ const parseNum = v => { const s = String(v ?? '').normalize('NFKC').replace(/[,\
 const fail = (form, msg, name) => { const e = $('.err', form); e.textContent = msg; e.hidden = false; form.elements[name]?.focus(); };
 async function saveItem(form) {
   const v = n => form.elements[n]?.value.trim() ?? '', id = form.dataset.id;
-  const old = id ? D.byId.get(id) || tooth(+id.slice(1)) : {}, T = M.isTooth(old);
+  const old = id ? getItem(id) : {}, T = M.isTooth(old);
   const opening = parseNum(v('opening')) ?? 0, safe = parseNum(v('safe'));
   if (!(opening >= 0)) return fail(form, '數量要填 0 以上的數字。', 'opening');
   if (safe !== null && !(safe >= 0)) return fail(form, '警戒線要填 0 以上的數字，不提醒就留空白。', 'safe');
@@ -317,14 +323,14 @@ function searchPool(q) {
   const n = M.normName(q);
   const g = D.goods.filter(i => hit(i, q));
   if (!n) { const recent = [...new Set(D.txs.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map(t => t.itemId))]; g.sort((a, b) => (recent.indexOf(a.id) + 1 || 1e9) - (recent.indexOf(b.id) + 1 || 1e9)); }
-  const T = n && (n.startsWith('膠牙') || /^\d\d?$/.test(n)) ? M.TEETH.filter(k => String(k).startsWith(n.replace(/\D/g, ''))).map(tooth) : [];
+  const x = /^(?:膠牙\s*)?([ot])?\s*(\d{0,2})$/.exec(n), T = x && (x[2] || n.startsWith('膠牙')) ? (x[1] ? [x[1].toUpperCase()] : ['O', 'T']).flatMap(m => M.TEETH.filter(k => String(k).startsWith(x[2])).map(k => tooth(k, m))) : [];
   return [...g, ...T];
 }
 function drawPick(q, focus) {
   const box = $('#pick'); if (!box) return;
   if (pickId) {
-    const i = D.byId.get(pickId) || tooth(+pickId.slice(1));
-    box.innerHTML = `<div class="picked"><span><b>${esc(M.isTooth(i) ? `膠牙 ${i.tooth} ${M.toothName(i.tooth)}` : i.name)}</b> <span class="small muted">庫存 ${nf(D.stock(i.id).stock)}</span></span><button type="button" class="link" data-act="unpick">換一個</button></div>`;
+    const i = getItem(pickId);
+    box.innerHTML = `<div class="picked"><span><b>${esc(tName(i))}</b> <span class="small muted">庫存 ${nf(D.stock(i.id).stock)}</span></span><button type="button" class="link" data-act="unpick">換一個</button></div>`;
     return;
   }
   box.innerHTML = `<input id="pq" type="search" placeholder="打品名找，沒有就直接建立" aria-label="品項" autocomplete="off" value="${esc(q)}"><ul></ul>`;
@@ -332,7 +338,7 @@ function drawPick(q, focus) {
 }
 function fillPick(q) {
   const l = searchPool(q), exact = l.some(i => M.normName(i.name) === M.normName(q));
-  $('#pick ul').innerHTML = l.slice(0, 40).map(i => `<li><button type="button" data-act="pick" data-id="${esc(i.id)}"><span>${esc(M.isTooth(i) ? `膠牙 ${i.tooth} ${M.toothName(i.tooth)}` : i.name)}</span><span class="muted small">${nf(D.stock(i.id).stock)} ${esc(i.unit || '')}</span></button></li>`).join('')
+  $('#pick ul').innerHTML = l.slice(0, 40).map(i => `<li><button type="button" data-act="pick" data-id="${esc(i.id)}"><span>${esc(tName(i))}</span><span class="muted small">${nf(D.stock(i.id).stock)} ${esc(i.unit || '')}</span></button></li>`).join('')
     + (q.trim() && !exact ? `<li><button type="button" data-act="create" data-name="${esc(q.trim())}"><b>建立「${esc(q.trim())}」</b></button></li>` : '')
     || '<li style="padding:10px 12px" class="muted small">還沒有品項，打品名就能建立。</li>';
 }
@@ -344,7 +350,7 @@ function syncRec() {
   $('#qlab').textContent = abs ? '實際數到' : type === 'adjust' ? '調整數量' : type === 'in' ? '新增數量' : '消耗數量';
   const box = $('#after'), q = parseNum(f.elements.qty.value);
   if (!pickId || q === null || Number.isNaN(q)) { box.hidden = true; return; }
-  const i = D.byId.get(pickId) || tooth(+pickId.slice(1)); let now = D.stock(i.id).stock;
+  const i = getItem(pickId); let now = D.stock(i.id).stock;
   const old = edit && state.txs.find(x => x.id === edit);
   const eff = t => t.type === 'out' ? -t.qty : t.type === 'in' && (t.arrived || '已到貨') !== '已到貨' ? 0 : t.qty;
   if (old && old.itemId === pickId) now = M.round(now - eff(old));
@@ -359,7 +365,7 @@ async function saveRec(form, again) {
   if (!g('date')) return fail(form, '要選日期。', 'date');
   let qty = parseNum(g('qty')); const abs = type === 'adjust' && !edit;
   if (qty === null || Number.isNaN(qty) || (type !== 'adjust' && qty <= 0) || (abs && qty < 0)) return fail(form, abs ? '填實際數到的數量，0 也可以。' : '數量要填大於 0 的數字。', 'qty');
-  const isNew = !D.byId.has(pickId), it = D.byId.get(pickId) || tooth(+pickId.slice(1));
+  const isNew = !D.byId.has(pickId), it = getItem(pickId);
   if (abs) { const now = D.stock(it.id).stock; qty = M.round(qty - now); if (!qty) { close(); return toast(`「${it.name}」數量和帳面一樣，不用調整`); } }
   const old = edit ? state.txs.find(x => x.id === edit) : null;
   const t = { ...(old || { id: M.uid() }), type, itemId: it.id, date: g('date'), qty, note: g('note') };
@@ -436,9 +442,10 @@ const acts = {
   coming: () => { const l = D.txs.filter(t => t.type === 'in' && (t.arrived || '已到貨') !== '已到貨' && D.byId.has(t.itemId)).sort(M.sortTx); show('還沒到貨', `<ul class="panel need" style="border-color:var(--line)">${l.map(t => `<li><button class="name" style="text-align:left" data-act="edit-tx" data-id="${esc(t.id)}"><b>${esc(D.byId.get(t.itemId).name)}</b><br><span class="small muted">${dayLabel(t.date)}，${nf(t.qty)}，${esc(t.arrived)}</span></button><span></span><button class="btn sm" data-act="arrive" data-id="${esc(t.id)}">到貨了</button></li>`).join('')}</ul>`); },
   'hide-hint': () => { sessionStorage.hint = 1; render(); },
   tmode: d => { hush(); if (ui.mode !== d.v) ui.cart.clear(); keepCart(); ui.mode = d.v; ui.sel = null; render(); },
-  tooth: d => { const n = +d.n; if (ui.mode === 'view') return itemSheet(M.toothId(n)); keepCart(); ui.cart.set(n, (ui.cart.get(n) || 0) + 1); render(); $(`.t[data-n="${n}"]`)?.focus({ preventScroll: true }); },
-  'cart-less': d => { const n = +d.n, v = ui.cart.get(n) - 1; keepCart(); v > 0 ? ui.cart.set(n, v) : ui.cart.delete(n); render(); },
-  'tooth-safe': () => show('膠牙警戒線', `<form id="tsafe" style="display:grid;gap:14px"><label class="f"><span>每個牙位低於幾顆要提醒</span><input name="safe" inputmode="decimal" value="${esc(Store.pref('toothSafe') ?? '')}" placeholder="空白就不提醒"></label><div class="chips"><label><input type="radio" name="scope" value="used" checked>記過的牙位，之後新記的也套用</label><label><input type="radio" name="scope" value="all">全部 32 個牙位</label></div><p class="muted small">個別牙位要不一樣，點牙位後按「修改警戒線與備註」。</p><p class="err" hidden></p><button class="btn main">套用</button></form>`, '[name=safe]'),
+  tooth: d => { const n = +d.n, k = ui.maker + n; if (ui.mode === 'view') return itemSheet(M.toothId(n, ui.maker)); keepCart(); ui.cart.set(k, (ui.cart.get(k) || 0) + 1); render(); $(`.t[data-n="${n}"]`)?.focus({ preventScroll: true }); },
+  tmaker: d => { hush(); keepCart(); ui.maker = d.v; ui.sel = null; render(); },
+  'cart-less': d => { const k = d.n, v = ui.cart.get(k) - 1; keepCart(); v > 0 ? ui.cart.set(k, v) : ui.cart.delete(k); render(); },
+  'tooth-safe': () => { const m = ui.maker, n = M.MAKERS[m]; show(`${n} ${m} 膠牙警戒線`, `<form id="tsafe" data-m="${m}" style="display:grid;gap:14px"><label class="f"><span>${n}每個牙位低於幾顆要提醒</span><input name="safe" inputmode="decimal" value="${esc(Store.pref(M.safeKey(m)) ?? '')}" placeholder="空白就不提醒"></label><div class="chips"><label><input type="radio" name="scope" value="used" checked>${n}記過的牙位，之後新記的也套用</label><label><input type="radio" name="scope" value="all">${n}全部 32 個牙位</label></div><p class="muted small">只改${n}，${M.MAKERS[m === 'O' ? 'T' : 'O']}要在上面切過去另外設定。個別牙位要不一樣，點牙位後按「修改警戒線與備註」。</p><p class="err" hidden></p><button class="btn main">套用</button></form>`, '[name=safe]'); },
   ltype: d => { ui.logType = d.v; ui.logLimit = 80; render(); }, more: () => { ui.logLimit += 80; render(); }, period: d => { ui.period = d.v; render(); },
   step: d => { const i = $('#rec').elements.qty, v = parseNum(i.value) || 0; const neg = $('#rec').dataset.type === 'adjust' && $('#rec').dataset.tx; i.value = neg ? M.round(v + +d.v) : Math.max($('#rec').dataset.type === 'adjust' ? 0 : 1, M.round(v + +d.v)); syncRec(); },
   pick: d => { pickId = d.id; drawPick(); const f = $('#rec'), p = D.txs.filter(x => x.itemId === d.id && x.type === 'in' && x.price != null).sort(M.sortTx)[0]; if (!f.dataset.tx) f.elements.price.value = p?.price ?? ''; if (f.dataset.type === 'adjust' && !f.dataset.tx) f.elements.qty.value = D.stock(d.id).stock; syncRec(); },
@@ -449,7 +456,7 @@ const acts = {
   export: doExport, import: doImport, 'import-go': goImport, 'undo-import': undoImport,
   theme: d => { try { d.v ? localStorage.setItem('dm-theme', d.v) : localStorage.removeItem('dm-theme'); } catch {} d.v ? document.documentElement.dataset.theme = d.v : delete document.documentElement.dataset.theme; render(); },
   wipe: () => show('清除全部資料', `<p>會刪掉${acct ? '帳號裡的所有品項、膠牙和紀錄，其他登入的裝置也會一起清掉' : '這台裝置上的所有品項、膠牙和紀錄'}，刪了就救不回來。建議先匯出一份 Excel。</p><div class="row"><button class="btn grow" data-act="export">先匯出 Excel</button><button class="btn danger grow" data-act="wipe-go">全部刪除</button></div>`),
-  async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPref('toothSafe', null); } else await Store.empty(Store.GUEST); close(); toast('已清除全部資料'); },
+  async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPref('toothSafe', null); await Store.setPref('toothSafeT', null); } else await Store.empty(Store.GUEST); close(); toast('已清除全部資料'); },
   reload: () => location.reload(),
   'sign-in': () => { Cloud.signIn().then(m => { if (m) setGate('out', { msg: m }); }).catch(e => { console.error(e); setGate('out', { msg: '登入沒有成功，請再試一次。' }); }); },
   guest: () => { ls.set('dm-mode', 'guest'); location.reload(); }, 'to-login': () => { ls.del('dm-mode'); location.reload(); },
@@ -457,7 +464,7 @@ const acts = {
   async 'sign-out-go'() { const had = Store.isAccount(); userTurn = Infinity; acct = null; ls.del('dm-mode'); ls.del('dm-user'); await Cloud.signOut(); if (had) await Store.destroy(); location.reload(); },
   'move-ask': () => show('搬進帳號', `<p>這台裝置上有沒登入時記的 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，要搬進 ${esc(acct.email)} 嗎？</p><p class="muted small">帳號裡有同名的品項會合成一項，期初庫存以帳號裡的為準。</p><div class="row"><button class="btn main grow" data-act="move-go">搬進帳號</button><button class="btn grow" data-act="move-no">先不要</button></div>`),
   'move-no': () => { ls.set('dm-moved:' + acct.uid, guestInfo.sig); close(); },
-  async 'move-go'() { const r = M.mergeGuest(state, guestInfo.data); if (Store.pref('toothSafe') == null) { const v = guestInfo.data.prefs.find(p => p.id === 'main')?.toothSafe ?? guestInfo.data.meta.find(x => x.k === 'toothSafe')?.v; if (v != null) await Store.setPref('toothSafe', v); } await put(r); ls.set('dm-moved:' + acct.uid, guestInfo.sig); show('搬好了', `<p>搬進 ${r.items.length} 個新品項、${r.txs.length} 筆紀錄。要清掉沒登入時存在這台裝置的那份嗎？帳號裡的不受影響。</p><div class="row"><button class="btn main grow" data-act="move-clear">清掉舊的那份</button><button class="btn grow" data-act="close">先留著</button></div>`); },
+  async 'move-go'() { const r = M.mergeGuest(state, guestInfo.data); for (const k of ['toothSafe', 'toothSafeT']) if (Store.pref(k) == null) { const v = guestInfo.data.prefs.find(p => p.id === 'main')?.[k] ?? guestInfo.data.meta.find(x => x.k === k)?.v; if (v != null) await Store.setPref(k, v); } await put(r); ls.set('dm-moved:' + acct.uid, guestInfo.sig); show('搬好了', `<p>搬進 ${r.items.length} 個新品項、${r.txs.length} 筆紀錄。要清掉沒登入時存在這台裝置的那份嗎？帳號裡的不受影響。</p><div class="row"><button class="btn main grow" data-act="move-clear">清掉舊的那份</button><button class="btn grow" data-act="close">先留著</button></div>`); },
   async 'move-clear'() { await Store.empty(Store.GUEST); await peekGuest(); close(); render(); toast('已清掉舊的那份'); },
   async install() { const p = ui.install; ui.install = null; p.prompt(); await p.userChoice; render(); },
 };
@@ -482,14 +489,14 @@ document.addEventListener('submit', e => {
   else if (f.id === 'cart') run(async () => {
     keepCart(); const buy = ui.mode === 'in', price = buy ? parseNum(ui.cartPrice) : null;
     if (Number.isNaN(price) || price < 0) return fail(f, '單價要填數字，不知道就留空白。', 'price');
-    const c = [...ui.cart], items = c.filter(([n]) => !D.byId.has(M.toothId(n))).map(([n]) => newTooth(tooth(n)));
-    const txs = c.map(([n, qty]) => ({ id: M.uid(), type: ui.mode, itemId: M.toothId(n), date: ui.cartDate, qty, note: ui.cartNote || '', ...(buy ? { price, fee: null, vendor: ui.cartVendor || '', contact: '', arrived: ui.cartArr, paid: '已付款' } : { use: ui.cartUse || '' }) }));
+    const c = [...ui.cart].map(([k, qty]) => { const p = M.parseToothKey(k); return [M.toothId(p.n, p.m), qty, p]; }), items = c.filter(([id]) => !D.byId.has(id)).map(([, , p]) => newTooth(tooth(p.n, p.m)));
+    const txs = c.map(([id, qty]) => ({ id: M.uid(), type: ui.mode, itemId: id, date: ui.cartDate, qty, note: ui.cartNote || '', ...(buy ? { price, fee: null, vendor: ui.cartVendor || '', contact: '', arrived: ui.cartArr, paid: '已付款' } : { use: ui.cartUse || '' }) }));
     const n = c.reduce((a, x) => a + x[1], 0); ui.cart.clear(); ui.mode = 'view'; ui.cartNote = '';
     await put({ items, txs }); scrollTo(0, 0); toast(`已記：膠牙${buy ? '新增' : '消耗'} ${n} 顆`, ['復原', undoTx(txs)]);
   });
   else if (f.id === 'tsafe') run(async () => {
     const v = parseNum(f.elements.safe.value); if (Number.isNaN(v) || v < 0) return fail(f, '要填 0 以上的數字，不提醒就留空白。', 'safe');
-    const l = f.elements.scope.value === 'all' ? M.TEETH.map(tooth) : D.teeth; await Store.setPref('toothSafe', v); await put({ items: l.map(i => ({ ...i, safe: v })) }); close(); toast('已套用警戒線');
+    const m = f.dataset.m, l = f.elements.scope.value === 'all' ? M.TEETH.map(n => tooth(n, m)) : D.teeth.filter(i => M.makerOf(i) === m); await Store.setPref(M.safeKey(m), v); await put({ items: l.map(i => ({ ...i, safe: v })) }); close(); toast('已套用警戒線');
   });
 });
 addEventListener('hashchange', () => { if (gate) return; close(); ui.cart.clear(); ui.mode = 'view'; render(); });

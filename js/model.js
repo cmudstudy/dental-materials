@@ -12,11 +12,25 @@ export const TEETH = [...UPPER, ...LOWER];
 const QUAD = { 1: '右上', 2: '左上', 3: '左下', 4: '右下' };
 const TOOTH = ['', '正中門齒', '側門齒', '犬齒', '第一小臼齒', '第二小臼齒', '第一大臼齒', '第二大臼齒', '第三大臼齒'];
 export const toothName = n => QUAD[Math.floor(n / 10)] + TOOTH[n % 10];
-export const toothId = n => 'T' + n;
 export const isTooth = it => it?.kind === 'tooth';
+// 膠牙分原廠 O、副廠 T，牙位號碼前面冠代號（O11、T11），兩廠各自計數。
+export const MAKERS = { O: '原廠', T: '副廠' };
+export const toothId = (n, m = 'O') => (m === 'T' ? 'TT' : 'T') + n;
+export const makerOf = it => it?.maker === 'T' ? 'T' : 'O';
+export const toothLabel = it => makerOf(it) + it.tooth;
+export const safeKey = m => m === 'T' ? 'toothSafeT' : 'toothSafe';
+// 「O11」「T11」「t 36」都認得；只寫號碼的當原廠。
+export function parseToothKey(v) {
+  const x = /^([OT])?\s*(\d\d)$/i.exec(String(v ?? '').normalize('NFKC').trim());
+  return x && TEETH.includes(+x[2]) ? { n: +x[2], m: (x[1] || 'O').toUpperCase() } : null;
+}
+export function toothFromId(id) {
+  const x = /^T(T?)(\d\d)$/.exec(id || '');
+  return x && TEETH.includes(+x[2]) ? makeTooth(+x[2], x[1] ? 'T' : 'O') : null;
+}
 
-export function makeTooth(n, safe = null) {
-  return { id: toothId(n), kind: 'tooth', tooth: n, code: 'T-' + n, cat: '膠牙', name: '膠牙 ' + n, unit: '顆', opening: 0, safe, note: '' };
+export function makeTooth(n, m = 'O', safe = null) {
+  return { id: toothId(n, m), kind: 'tooth', tooth: n, maker: m, code: `T-${m}${n}`, cat: '膠牙', name: `膠牙 ${m}${n}`, unit: '顆', opening: 0, safe, note: '' };
 }
 
 export const round = n => Math.round((Number(n) || 0) * 100) / 100;

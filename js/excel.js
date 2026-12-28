@@ -1,6 +1,6 @@
 // Excel 匯出與匯入。工作表與欄名沿用原本的「牙科工具&耗材使用與購買紀錄表」，
 // 所以匯出的檔案、原本的試算表都可以直接匯入。
-import { live, stockMap, statusOf, STATUS_LABEL, isTooth, toothName, toothId, makeTooth, TEETH, normName, nextCode, uid, sortTx, round, txTotal, DEFAULT_CATS, ARRIVED, PAID, USES } from './model.js';
+import { live, stockMap, statusOf, STATUS_LABEL, isTooth, toothName, toothId, makeTooth, toothLabel, parseToothKey, TEETH, normName, nextCode, uid, sortTx, round, txTotal, DEFAULT_CATS, ARRIVED, PAID, USES } from './model.js';
 
 export const S = { items: '庫存總覽與耗材主檔', buy: '購買與叫貨紀錄表', use: '日常領用與消耗紀錄表', adj: '盤點調整紀錄', tooth: '膠牙庫存', toothTx: '膠牙紀錄' };
 const ID = '系統ID（勿改）';
@@ -14,7 +14,7 @@ export function buildWorkbook(ExcelJS, st) {
   const items = live(st.items), txs = live(st.txs).slice().sort(sortTx).reverse();
   const sm = stockMap(items, txs), byId = new Map(items.map(i => [i.id, i]));
   const goods = items.filter(i => !isTooth(i)).sort((a, b) => String(a.code).localeCompare(String(b.code), 'en', { numeric: true }));
-  const teeth = TEETH.map(n => byId.get(toothId(n)) || makeTooth(n));
+  const teeth = ['O', 'T'].flatMap(m => TEETH.map(n => byId.get(toothId(n, m)) || makeTooth(n, m)));
   const pick = (type, tooth) => txs.filter(t => (!type || t.type === type) && byId.has(t.itemId) && isTooth(byId.get(t.itemId)) === tooth);
   const d = s => { const [y, m, dd] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd)); };
   const num = v => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -65,11 +65,11 @@ export function buildWorkbook(ExcelJS, st) {
 
   const w5 = sheet(S.tooth, [['牙位', 7], ['名稱', 18], ['期初庫存', 10], ['目前庫存', 10], ['安全庫存警戒線', 15], ['庫存狀態', 11], ['備註', 30]],
     teeth.map((i, k) => { const r = k + 2, s = sm.get(i.id)?.stock ?? 0; const q = (t, extra = '') => `SUMIFS(${col(S.toothTx, 'D')},${col(S.toothTx, 'B')},A${r},${col(S.toothTx, 'C')},"${t}"${extra})`;
-      return [i.tooth, toothName(i.tooth), Number(i.opening) || 0, f(`C${r}+${q('新增', `,${col(S.toothTx, 'J')},"已到貨"`)}-${q('消耗')}+${q('盤點')}`, s), num(i.safe), f(statusF(`D${r}`, `E${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, i.id]; }));
+      return [toothLabel(i), toothName(i.tooth), Number(i.opening) || 0, f(`C${r}+${q('新增', `,${col(S.toothTx, 'J')},"已到貨"`)}-${q('消耗')}+${q('盤點')}`, s), num(i.safe), f(statusF(`D${r}`, `E${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, i.id]; }));
   colorStatus(w5, 'F2:F33');
   const label = { in: '新增', out: '消耗', adjust: '盤點' };
   const w6 = sheet(S.toothTx, [['日期', 12, 'yyyy/mm/dd'], ['牙位', 7], ['類型', 8], ['數量', 8], ['單價 (TWD)', 11, '#,##0.##'], ['雜費', 9, '#,##0.##'], ['總金額 (TWD)', 13, '#,##0.##'], ['購買通路', 16], ['付款狀態', 10], ['到貨狀態', 10], ['用途', 10], ['說明', 40]],
-    pick(null, true).map((t, k) => { const r = k + 2, b = t.type === 'in'; return [d(t.date), byId.get(t.itemId).tooth, label[t.type], t.qty, b ? num(t.price) : null, b ? num(t.fee) : null, b ? f(`D${r}*E${r}+F${r}`, txTotal(t)) : null, t.vendor || null, b ? t.paid || null : null, b ? t.arrived || '已到貨' : null, t.use || null, t.note || null, t.id]; }));
+    pick(null, true).map((t, k) => { const r = k + 2, b = t.type === 'in'; return [d(t.date), toothLabel(byId.get(t.itemId)), label[t.type], t.qty, b ? num(t.price) : null, b ? num(t.fee) : null, b ? f(`D${r}*E${r}+F${r}`, txTotal(t)) : null, t.vendor || null, b ? t.paid || null : null, b ? t.arrived || '已到貨' : null, t.use || null, t.note || null, t.id]; }));
 
   const names = `'${S.items}'!$C$2:$C$1000`, q = a => `"${a.join(',')}"`;
   [w2, w3, w4].forEach((w, k) => list(w, 3, names, [buy, use, adj][k].length + 200));
@@ -172,25 +172,25 @@ export function parseWorkbook(wb) {
       const rows = rowsOf(ws, COLS.tooth, ['tooth']); if (!rows) { out.warnings.push(`「${n}」找不到「牙位」欄，整張略過`); continue; }
       out.sheets.push(n);
       for (const r of rows) {
-        const t = toNum(r.tooth); if (t === null) continue;
-        if (!TEETH.includes(t)) { warn(r, `沒有牙位 ${t}，略過`); continue; }
-        out.teeth.push({ tooth: t, opening: toNum(r.opening) ?? 0, safe: toNum(r.safe), note: text(r.note) });
+        if (!text(r.tooth)) continue;
+        const k = parseToothKey(text(r.tooth)); if (!k) { warn(r, `沒有牙位 ${text(r.tooth)}，牙位要寫成 O11 或 T11，略過`); continue; }
+        out.teeth.push({ tooth: k.n, maker: k.m, opening: toNum(r.opening) ?? 0, safe: toNum(r.safe), note: text(r.note) });
       }
     } else {
       const tooth = type === 'toothTx';
       const rows = rowsOf(ws, COLS.tx, tooth ? ['date', 'tooth', 'kind', 'qty'] : ['date', 'qty', 'name']); if (!rows) { out.warnings.push(`「${n}」找不到日期、數量等必要欄位，整張略過`); continue; }
       out.sheets.push(n);
       for (const r of rows) {
-        const name = text(r.name), code = text(r.code), tn = toNum(r.tooth);
+        const name = text(r.name), code = text(r.code), tk = tooth ? parseToothKey(text(r.tooth)) : null, tn = text(r.tooth) || null;
         if (!name && !code && tn === null) { if (toDate(r.date) || toNum(r.qty)) warn(r, '沒有寫是哪個品項，略過'); continue; }
         const date = toDate(r.date), qty = toNum(r.qty);
         if (!date) { warn(r, `日期「${text(r.date) || '空白'}」看不懂，略過`); continue; }
         if (qty === null || (type !== 'adjust' && !tooth && qty <= 0)) { warn(r, `數量「${text(r.qty) || '空白'}」不對，略過`); continue; }
         const k = tooth ? { 新增: 'in', 購入: 'in', 消耗: 'out', 盤點: 'adjust' }[text(r.kind)] : type;
         if (!k) { warn(r, `類型「${text(r.kind)}」要填新增、消耗或盤點，略過`); continue; }
-        if (tooth && !TEETH.includes(tn)) { warn(r, `沒有牙位 ${text(r.tooth)}，略過`); continue; }
+        if (tooth && !tk) { warn(r, `沒有牙位 ${text(r.tooth)}，牙位要寫成 O11 或 T11，略過`); continue; }
         if (tooth && k !== 'adjust' && qty <= 0) { warn(r, `數量「${qty}」不對，略過`); continue; }
-        const t = { id: cleanId(r.id), type: k, date, qty, note: withExtra(r.note, r._extra), _name: name, _code: code, _tooth: tooth ? tn : null };
+        const t = { id: cleanId(r.id), type: k, date, qty, note: withExtra(r.note, r._extra), _name: name, _code: code, _tooth: tk ? tk.m + tk.n : null };
         if (k === 'in') {
           t.price = toNum(r.price); t.fee = toNum(r.fee); t.vendor = text(r.vendor); t.contact = text(r.contact);
           t.paid = text(r.paid) || '已付款'; t.arrived = text(r.arrived) || '已到貨';
@@ -250,14 +250,14 @@ export function planImport(st, parsed, mode = 'merge') {
     }
   }
   for (const r of parsed.teeth) {
-    const id = toothId(r.tooth), hit = pool.get(id);
+    const id = toothId(r.tooth, r.maker), hit = pool.get(id);
     if (!hit && !r.opening && r.safe == null && !r.note) continue;
-    const next = { ...(hit || makeTooth(r.tooth)), opening: r.opening, safe: r.safe, note: r.note };
+    const next = { ...(hit || makeTooth(r.tooth, r.maker)), opening: r.opening, safe: r.safe, note: r.note };
     if (!hit) isNew.add(id);
     if (!hit || !same(hit, next, IK)) { pool.set(id, next); touched.add(id); }
   }
   const find = t => {
-    if (t._tooth) { const id = toothId(t._tooth); if (!pool.has(id)) { pool.set(id, makeTooth(t._tooth)); touched.add(id); isNew.add(id); } return id; }
+    if (t._tooth) { const k = parseToothKey(t._tooth), id = toothId(k.n, k.m); if (!pool.has(id)) { pool.set(id, makeTooth(k.n, k.m)); touched.add(id); isNew.add(id); } return id; }
     const a = t._name && byName(t._name); if (a) return a.id;
     if (t._code && fileCode.has(t._code) && !t._name) return fileCode.get(t._code);
     if (t._code && !t._name) { const c = goods().find(i => i.code === t._code); if (c) return c.id; }
