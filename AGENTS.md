@@ -6,4 +6,6 @@
 - 改完網站檔案必跑 `python3 tools/build_sw.py` 與 `python3 tests/e2e.py`，都過才推 `main`（推了就等於上架）。
 - 改版時同時改 `js/app.js` 的 `APP_VERSION`。
 - Excel 工作表名稱與欄名要和既有匯出檔相容；要改欄名時，讀檔端保留舊欄名的對應。
-- 資料每筆都有 `id`、`createdAt`、`updatedAt`，刪除是標記 `deleted`，接雲端同步時靠這些合併，不要改成直接刪掉。
+- 資料每筆都有 `id`、`createdAt`、`updatedAt`，刪除是標記 `deleted`，雲端同步靠這些合併，不要改成直接刪掉。
+- 改到 `js/store.js`、`js/cloud.js` 或 `firebase/` 時，先推到分支，等 GitHub Actions 的 `sync` 測試綠燈再合併進 `main`。
+- 改了 `firebase/firestore.rules`，要同時改 `docs/Firebase設定步驟.md` 那段，並請擁有者貼到主控台發布。

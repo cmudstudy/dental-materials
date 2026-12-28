@@ -14,7 +14,10 @@
 
 ## 資料放在哪
 
-只存在使用者自己裝置的瀏覽器（IndexedDB），不會傳到任何地方，這個 repo 也沒有任何庫存資料。換裝置用 Excel 匯出匯入。
+- **不登入**：只存在自己裝置的瀏覽器（IndexedDB），換裝置用 Excel 匯出匯入。
+- **用 Google 帳號登入**：先存在裝置上，再同步到擁有者的 Firebase（Firestore）。沒網路照樣能記，連上後自動上傳；兩台改到同一筆時以晚改的為準。名單裡的 Gmail 才能用，每個人只看得到自己的。
+
+這個 repo 沒有任何庫存資料。登入功能要先設定 Firebase，見 [`docs/Firebase設定步驟.md`](docs/Firebase設定步驟.md)；`js/firebase-config.js` 是 `null` 時沒有登入功能。
 
 ## 庫存怎麼算
 
@@ -27,11 +30,14 @@
 | 檔案 | 內容 |
 |---|---|
 | `js/model.js` | 庫存計算、狀態、統計 |
-| `js/store.js` | IndexedDB 儲存；`onWrite()`、`applyRemote()` 是預留給雲端同步的接口 |
+| `js/store.js` | IndexedDB 儲存；訪客和每個帳號各一個資料庫，`outbox` 記還沒上傳的 |
+| `js/cloud.js` | Google 登入與 Firestore 同步 |
+| `js/firebase-config.js` | Firebase 設定碼 |
+| `firebase/firestore.rules` | 安全規則，改了要貼到 Firebase 主控台發布 |
 | `js/excel.js` | Excel 匯出、讀檔、匯入比對 |
 | `js/arch.js` | 牙位圖 |
 | `js/app.js` | 畫面 |
-| `vendor/` | [ExcelJS](https://github.com/exceljs/exceljs) 4.4.0（MIT） |
+| `vendor/` | [ExcelJS](https://github.com/exceljs/exceljs) 4.4.0（MIT）、[Firebase JS SDK](https://github.com/firebase/firebase-js-sdk) 13.5.1（Apache-2.0） |
 
 改完任何網站檔案都要跑：
 
@@ -39,3 +45,5 @@
 python3 tools/build_sw.py     # 更新離線快取版本，沒跑使用者會停在舊版
 python3 tests/e2e.py          # 瀏覽器實測（需要 playwright、openpyxl）
 ```
+
+改到登入、同步或安全規則時，還要看 `tests/firebase/`（在 Firebase 模擬器裡用兩台裝置實測，推送後 GitHub Actions 會自動跑；先推到別的分支，綠燈再合併進 `main`）。
