@@ -94,7 +94,7 @@ with sync_playwright() as p:
 
     # 5. 兩台改同一筆，晚改的為準
     ok(lambda: synced(g) and synced(h), '同步完成', 40); c1.set_offline(True)
-    def note(x, s): x.click(".items li:has-text('Bur-A') .name"); x.click('text=修改品項'); x.fill('#item-form [name=loc]', s); x.click('#item-form button.main'); x.wait_for_timeout(200); x.click('#sheet [data-act=close]')
+    def note(x, s): x.click(".items li:has-text('Bur-A') .name"); x.click('text=修改品項'); x.fill('#item-form [name=spec]', s); x.click('#item-form button.main'); x.wait_for_timeout(200); x.click('#sheet [data-act=close]')
     note(g, '早改的'); time.sleep(.3); note(h, '晚改的'); ok(lambda: '晚改的' in h.inner_text('#list'), '另一台晚一點改'); c1.set_offline(False)
     ok(lambda: '晚改的' in g.inner_text('#list') and synced(g), '離線那台連上後，以晚改的為準', 60); h.wait_for_timeout(1500); ok('晚改的' in h.inner_text('#list'), '不會被舊的蓋回去')
 
