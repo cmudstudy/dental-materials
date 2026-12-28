@@ -2,7 +2,7 @@
 
 記錄牙材與膠牙的購買、消耗和庫存的網頁 app（PWA），可以裝到手機主畫面，沒有網路也能用。
 
-網址：https://mayshowgunsmore.github.io/dental-materials/
+網址：https://cmudstudy.github.io/dental-materials/
 
 ## 功能
 

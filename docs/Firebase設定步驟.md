@@ -11,7 +11,7 @@
 ## 二、開 Google 登入
 
 1. 左側 **Authentication** →「開始使用」→「登入方式」選 **Google** → 啟用 → 選自己的信箱當支援電子郵件 → 儲存。
-2. Authentication 的「設定」分頁 →「已授權網域」→ 新增 `mayshowgunsmore.github.io`。
+2. Authentication 的「設定」分頁 →「已授權網域」→ 新增 `cmudstudy.github.io`。
 
 ## 三、建資料庫
 
