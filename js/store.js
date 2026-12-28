@@ -1,74 +1,123 @@
-// 儲存層：全部存在這台裝置的 IndexedDB。
-// 每筆資料都有 id、updatedAt，刪除只做記號（deleted），之後接雲端同步時
-// 只要用 onWrite() 接到變動、再用 applyRemote() 寫回即可，畫面程式不用改。
-const DB = 'dental-materials', VER = 1;
-let db;
-export const state = { items: [], txs: [], meta: {} };
+// 儲存層：資料一律先存這台裝置的 IndexedDB，畫面只讀這裡。
+// 訪客用 GUEST 這個資料庫；每個登入帳號各有一個自己的資料庫。
+// 登入時每次寫入會順便記進 outbox（待上傳），由 cloud.js 傳上去；從雲端來的用 applyRemote() 寫回。
+// 每筆資料都有 id、updatedAt，刪除只做記號（deleted），其他裝置才同步得到。
+export const GUEST = 'dental-materials';
+export const COLS = ['items', 'txs', 'prefs'];
+const VER = 2;
+let db, name, cloud = false, channel;
+export const state = { items: [], txs: [], prefs: [], meta: {}, outbox: new Map() };
 const listeners = new Set(), writers = new Set();
-const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel(DB) : null;
-
 export const onChange = fn => listeners.add(fn);
 export const onWrite = fn => writers.add(fn);
 const emit = () => listeners.forEach(f => f());
 
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const done = tx => new Promise((ok, no) => { tx.oncomplete = () => ok(); tx.onerror = tx.onabort = () => no(tx.error || new Error('寫入中斷')); });
+const ALL = [...COLS, 'meta', 'outbox'];
 
-export async function open() {
-  const r = indexedDB.open(DB, VER);
+function openDB(n) {
+  const r = indexedDB.open(n, VER);
   r.onupgradeneeded = () => {
-    const d = r.result;
-    d.createObjectStore('items', { keyPath: 'id' });
-    d.createObjectStore('txs', { keyPath: 'id' });
-    d.createObjectStore('meta', { keyPath: 'k' });
+    const has = r.result.objectStoreNames;
+    for (const s of COLS) if (!has.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' });
+    for (const s of ['meta', 'outbox']) if (!has.contains(s)) r.result.createObjectStore(s, { keyPath: 'k' });
   };
-  db = await req(r);
+  return req(r);
+}
+export async function open(n = GUEST, opt = {}) {
+  close();
+  db = await openDB(n); name = n; cloud = !!opt.cloud;
+  db.onversionchange = () => { close(); location.reload(); }; // 另一個分頁登出或升級
   await reload();
-  if (channel) channel.onmessage = async () => { await reload(); emit(); };
+  if ('BroadcastChannel' in globalThis) { channel = new BroadcastChannel(n); channel.onmessage = async () => { await reload(); emit(); }; }
+}
+function close() { channel?.close(); channel = null; db?.close(); db = null; }
+async function read(d) {
+  const tx = d.transaction(ALL), out = {};
+  await Promise.all(ALL.map(async s => { out[s] = await req(tx.objectStore(s).getAll()); }));
+  return out;
 }
 async function reload() {
-  const tx = db.transaction(['items', 'txs', 'meta']);
-  const [i, t, m] = await Promise.all(['items', 'txs', 'meta'].map(s => req(tx.objectStore(s).getAll())));
-  state.items = i; state.txs = t; state.meta = Object.fromEntries(m.map(x => [x.k, x.v]));
+  if (!db) return;
+  const r = await read(db);
+  for (const c of COLS) state[c] = r[c];
+  state.meta = Object.fromEntries(r.meta.map(x => [x.k, x.v]));
+  state.outbox = new Map(r.outbox.map(x => [x.k, x]));
 }
-function merge(list, recs) {
-  const m = new Map(list.map(x => [x.id, x]));
-  recs.forEach(r => m.set(r.id, r));
-  return [...m.values()];
-}
-async function write({ items = [], txs = [] }) {
-  const tx = db.transaction(['items', 'txs'], 'readwrite');
-  items.forEach(r => tx.objectStore('items').put(r));
-  txs.forEach(r => tx.objectStore('txs').put(r));
+// recs：{ items, txs, prefs }。mark＝要上傳
+async function write(recs, mark, meta) {
+  const tx = db.transaction(ALL, 'readwrite'), out = tx.objectStore('outbox'), marks = [];
+  for (const c of COLS) for (const r of recs[c] || []) {
+    tx.objectStore(c).put(r);
+    const k = c + '|' + r.id;
+    if (mark) { const o = { k, c, id: r.id, at: r.updatedAt }; out.put(o); marks.push(o); } else out.delete(k);
+  }
+  for (const k in meta || {}) tx.objectStore('meta').put({ k, v: meta[k] });
   await done(tx);
-  state.items = merge(state.items, items);
-  state.txs = merge(state.txs, txs);
+  for (const c of COLS) if (recs[c]?.length) { const m = new Map(state[c].map(x => [x.id, x])); recs[c].forEach(r => { m.set(r.id, r); if (!mark) state.outbox.delete(c + '|' + r.id); }); state[c] = [...m.values()]; }
+  marks.forEach(o => state.outbox.set(o.k, o));
+  Object.assign(state.meta, meta);
   channel?.postMessage(1);
+}
+export async function put(recs) {
+  const now = Date.now(), rec = {};
+  for (const c of COLS) if (recs[c]?.length) {
+    const old = new Map(state[c].map(x => [x.id, x]));
+    // 同一批保留先後順序；時間一定比舊的那版晚，別台裝置時鐘快也不會蓋掉
+    rec[c] = recs[c].map((r, k) => ({ createdAt: now + k, ...r, updatedAt: Math.max(now, (old.get(r.id)?.updatedAt || 0) + 1) }));
+  }
+  await write(rec, cloud);
   emit();
+  if (cloud) writers.forEach(f => f());
 }
-export async function put({ items = [], txs = [] }) {
-  const now = Date.now();
-  const stamp = (r, k) => ({ createdAt: now + k, ...r, updatedAt: now }); // 同一批保留先後順序
-  const rec = { items: items.map(stamp), txs: txs.map(stamp) };
-  await write(rec);
-  writers.forEach(f => f(rec));
+// 雲端來的：這台還有沒上傳、而且比較新的修改就留著，其他照雲端
+export async function applyRemote(recs, meta) {
+  const rec = {}; let n = 0;
+  for (const c of COLS) if (recs[c]?.length) {
+    const cur = new Map(state[c].map(x => [x.id, x]));
+    rec[c] = recs[c].filter(r => { const o = state.outbox.get(c + '|' + r.id); if (o) return o.at < r.updatedAt; return cur.get(r.id)?.updatedAt !== r.updatedAt; });
+    n += rec[c].length;
+  }
+  await write(rec, false, meta);
+  if (n) emit();
 }
-export const applyRemote = write;
-
+export const isAccount = () => cloud;
+export const pending = () => [...state.outbox.values()].map(o => ({ ...o, rec: state[o.c].find(r => r.id === o.id) })).filter(o => o.rec);
+export async function uploaded(list) {
+  const tx = db.transaction('outbox', 'readwrite'), s = tx.objectStore('outbox');
+  const ok = list.filter(o => state.outbox.get(o.k)?.at === o.at); // 上傳途中又改過的，留著下一輪再傳
+  ok.forEach(o => s.delete(o.k));
+  await done(tx);
+  ok.forEach(o => state.outbox.delete(o.k));
+}
 export async function setMeta(k, v) {
   const tx = db.transaction('meta', 'readwrite');
   v === undefined ? tx.objectStore('meta').delete(k) : tx.objectStore('meta').put({ k, v });
   await done(tx);
   if (v === undefined) delete state.meta[k]; else state.meta[k] = v;
 }
-// 整份換掉（清除全部、復原上次匯入）
-export async function replaceAll({ items, txs }) {
-  const tx = db.transaction(['items', 'txs'], 'readwrite');
-  const a = tx.objectStore('items'), b = tx.objectStore('txs');
-  a.clear(); b.clear();
-  items.forEach(r => a.put(r)); txs.forEach(r => b.put(r));
-  await done(tx);
-  state.items = [...items]; state.txs = [...txs];
-  channel?.postMessage(1);
-  emit();
+export const pref = k => state.prefs.find(p => p.id === 'main' && !p.deleted)?.[k] ?? state.meta[k] ?? null;
+export async function setPref(k, v) {
+  await setMeta(k, undefined);
+  await put({ prefs: [{ ...(state.prefs.find(p => p.id === 'main') || { id: 'main' }), [k]: v ?? null }] });
 }
+// 換成另一份內容（清除全部、復原匯入）：多的標記刪除、不一樣的寫回，其他裝置才會跟著變
+export async function replaceAll(target) {
+  const strip = ({ updatedAt, createdAt, ...r }) => JSON.stringify(Object.entries(r).sort()), rec = {};
+  for (const c of ['items', 'txs']) {
+    const want = new Map((target[c] || []).filter(r => !r.deleted).map(r => [r.id, r])), cur = new Map(state[c].map(r => [r.id, r]));
+    rec[c] = [...state[c].filter(r => !r.deleted && !want.has(r.id)).map(r => ({ ...r, deleted: true })),
+      ...[...want.values()].filter(r => !cur.has(r.id) || strip(cur.get(r.id)) !== strip(r))];
+  }
+  await put(rec);
+}
+/* ---------- 其他資料庫 ---------- */
+export async function peek(n) { const d = await openDB(n); try { return await read(d); } finally { d.close(); } }
+export async function empty(n) {
+  const d = n === name && db ? db : await openDB(n), tx = d.transaction(ALL, 'readwrite');
+  ALL.forEach(s => tx.objectStore(s).clear());
+  await done(tx);
+  if (d === db) { await reload(); channel?.postMessage(1); emit(); } else d.close();
+}
+export async function destroy() { const n = name; close(); await new Promise(ok => { const r = indexedDB.deleteDatabase(n); r.onsuccess = r.onerror = r.onblocked = ok; }); }

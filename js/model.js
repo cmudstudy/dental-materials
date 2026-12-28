@@ -73,6 +73,19 @@ export function sortTx(a, b) {
   return b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0) || String(a.id).localeCompare(String(b.id));
 }
 
+// 把訪客資料併進帳號：同名品項和同一牙位合成一項（期初庫存以帳號的為準），紀錄改掛過去；已經有的紀錄不重複。
+export function mergeGuest(acct, guest) {
+  const pool = live(acct.items), ids = new Set(acct.txs.map(t => t.id)), to = new Map(), items = [], out = [];
+  for (const g of live(guest.items)) {
+    const same = pool.find(i => i.id === g.id || (!isTooth(i) && !isTooth(g) && normName(i.name) === normName(g.name)));
+    if (same) { to.set(g.id, same.id); continue; }
+    const n = { ...g }; if (!isTooth(n) && pool.some(i => i.code === n.code)) n.code = nextCode(pool);
+    pool.push(n); items.push(n); to.set(g.id, n.id);
+  }
+  for (const t of live(guest.txs)) if (!ids.has(t.id) && to.has(t.itemId)) out.push({ ...t, itemId: to.get(t.itemId) });
+  return { items, txs: out };
+}
+
 export function stats(items, txs, from) {
   const byId = new Map(items.map(i => [i.id, i]));
   const months = new Map(), used = new Map(), cat = new Map();

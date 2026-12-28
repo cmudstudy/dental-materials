@@ -1,9 +1,11 @@
 import * as M from './model.js';
-import { state, open, put, setMeta, replaceAll, onChange } from './store.js';
+import * as Store from './store.js';
+import * as Cloud from './cloud.js';
 import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
-const APP_VERSION = '1.0.0';
+const { state, put, setMeta, replaceAll, onChange } = Store;
+const APP_VERSION = '1.1.0';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -25,7 +27,7 @@ function derive() {
 const cats = () => { const own = [...new Set(D.goods.map(i => i.cat))]; return [...M.DEFAULT_CATS.filter(c => own.includes(c)), ...own.filter(c => !M.DEFAULT_CATS.includes(c))]; };
 const vendors = () => [...new Set(D.txs.filter(t => t.vendor).sort(M.sortTx).map(t => t.vendor))].slice(0, 20);
 const tooth = n => D.byId.get(M.toothId(n)) || M.makeTooth(n);
-const newTooth = i => ({ ...i, safe: i.safe ?? state.meta.toothSafe ?? null }); // 第一次記到的牙位才套用共用警戒線
+const newTooth = i => ({ ...i, safe: i.safe ?? Store.pref('toothSafe') }); // 第一次記到的牙位才套用共用警戒線
 
 /* ---------- 分頁 ---------- */
 const TABS = [
@@ -39,9 +41,11 @@ const ui = { q: '', cat: '', st: '', mode: 'view', cart: new Map(), cartDate: ''
 const tab = () => { const h = location.hash.slice(1); return TABS.some(t => t[0] === h) ? h : 'stock'; };
 let lastTab;
 function render() {
+  document.body.classList.toggle('gated', !!gate);
+  if (gate) { view.innerHTML = vGate(); lastTab = 'gate'; return; }
   derive();
   const t = tab();
-  $('#tabs').innerHTML = TABS.map(([k, n, p]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>${n}</a>`).join('');
+  $('#tabs').innerHTML = TABS.map(([k, n, p]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>${n}${k === 'settings' && acct && Cloud.status().err ? '<i class="dot" aria-label="同步有問題"></i>' : ''}</a>`).join('');
   view.innerHTML = { stock: vStock, teeth: vTeeth, log: vLog, stats: vStats, settings: vSettings }[t]();
   $('#fab').hidden = t === 'teeth' || t === 'settings';
   if (lastTab !== t) { scrollTo(0, 0); lastTab = t; }
@@ -62,6 +66,7 @@ function itemRow(i) {
 <div class="acts"><button class="btn sm" data-act="use1" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 消耗 1">用 1</button><button class="btn sm" data-act="record" data-type="in" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 新增">新增</button></div></li>`;
 }
 function vStock() {
+  if (acct && !D.goods.length && !D.teeth.length && !Cloud.status().ready && Cloud.status().online) return '<div class="top"><h1>庫存</h1></div><p class="muted">正在從雲端讀取…</p>';
   if (!D.goods.length && !D.teeth.length) return `<div class="top"><h1>庫存</h1></div>
 <div class="panel empty"><h2>還沒有任何牙材</h2><p>記第一筆時可以直接打品名建立品項；已經有 Excel 或原本的試算表，也可以整份匯入。</p>
 <div class="row"><button class="btn main" data-act="new-item">新增品項</button><button class="btn" data-act="import">匯入 Excel</button></div></div>`;
@@ -86,7 +91,7 @@ function stockList() {
 }
 function backupHint() {
   const last = state.meta.lastExport, first = Math.min(...D.txs.map(t => t.createdAt || Date.now()), Date.now());
-  if (D.txs.length < 5 || Date.now() - (last || first) < 30 * 864e5 || sessionStorage.hint) return '';
+  if (acct || D.txs.length < 5 || Date.now() - (last || first) < 30 * 864e5 || sessionStorage.hint) return '';
   return `<div class="after warn" style="margin-bottom:14px">超過 30 天沒有匯出備份了。資料只存在這台裝置，建議匯出一份 Excel。 <button class="link" data-act="export">匯出</button>　<button class="link" data-act="hide-hint">先不用</button></div>`;
 }
 
@@ -157,14 +162,72 @@ ${ms.length > 1 ? `<section class="panel pad"><h2>每月花費</h2><div class="c
 /* ---------- 設定 ---------- */
 function vSettings() {
   const last = state.meta.lastExport, th = document.documentElement.dataset.theme || '', sn = state.meta.snapshot;
-  return `<div class="top"><h1>設定</h1></div>
-<section class="panel pad" style="margin-top:0"><h2>Excel</h2><p class="muted small" style="margin:4px 0 12px">資料只存在這台裝置的瀏覽器裡。換手機、換電腦，或怕清掉瀏覽器資料時，用 Excel 帶著走。${last ? `上次匯出：${dayLabel(M.today(new Date(last)))}` : '還沒有匯出過。'}</p>
+  return `<div class="top"><h1>設定</h1></div>${vAccount()}
+<section class="panel pad"><h2>Excel</h2><p class="muted small" style="margin:4px 0 12px">${acct ? '匯出一份留底，或把原本的試算表搬進來。' : '資料只存在這台裝置的瀏覽器裡。換手機、換電腦，或怕清掉瀏覽器資料時，用 Excel 帶著走。'}${last ? `上次匯出：${dayLabel(M.today(new Date(last)))}` : '還沒有匯出過。'}</p>
 <div class="row"><button class="btn main" data-act="export">匯出 Excel</button><button class="btn" data-act="import">匯入 Excel</button></div>
 ${sn ? `<p style="margin-top:12px"><button class="link" data-act="undo-ask">復原上次匯入（${dayLabel(M.today(new Date(sn.at)))}）</button></p>` : ''}</section>
 <section class="panel pad"><h2 style="margin-bottom:8px">外觀</h2><div class="seg" role="group" aria-label="外觀" style="max-width:360px">${[['', '跟系統'], ['light', '淺色'], ['dark', '深色']].map(([k, n]) => `<button data-act="theme" data-v="${k}" aria-pressed="${th === k}">${n}</button>`).join('')}</div></section>
-<section class="panel pad"><h2>裝到手機</h2><p class="muted small" style="margin-top:4px">${matchMedia('(display-mode: standalone)').matches ? '已經用 app 的方式開啟。' : 'iPhone：用 Safari 開啟，按分享，選「加入主畫面」。Android：用 Chrome 開啟，按右上選單，選「安裝應用程式」。沒有網路也能用。iPhone 的主畫面版和 Safari 的資料是分開的，請先安裝再開始記。'}</p>${ui.install ? '<button class="btn" style="margin-top:10px" data-act="install">安裝到這台裝置</button>' : ''}</section>
-<section class="panel pad"><h2>清除資料</h2><p class="muted small" style="margin:4px 0 12px">刪掉這台裝置上的 ${D.goods.length} 個品項、${D.txs.length} 筆紀錄。</p><button class="btn danger" data-act="wipe">清除全部資料</button></section>
+<section class="panel pad"><h2>裝到手機</h2><p class="muted small" style="margin-top:4px">${matchMedia('(display-mode: standalone)').matches ? '已經用 app 的方式開啟。' : 'iPhone：用 Safari 開啟，按分享，選「加入主畫面」。Android：用 Chrome 開啟，按右上選單，選「安裝應用程式」。沒有網路也能用。iPhone 的主畫面版和 Safari 是分開的，安裝後要在主畫面版再登入一次；沒登入的話，請先安裝再開始記。'}</p>${ui.install ? '<button class="btn" style="margin-top:10px" data-act="install">安裝到這台裝置</button>' : ''}</section>
+<section class="panel pad"><h2>清除資料</h2><p class="muted small" style="margin:4px 0 12px">刪掉${acct ? '帳號裡' : '這台裝置上'}的 ${D.goods.length} 個品項、${D.txs.length} 筆紀錄。</p><button class="btn danger" data-act="wipe">清除全部資料</button></section>
 <p class="muted small" style="margin-top:20px">版本 ${APP_VERSION}</p>`;
+}
+
+/* ---------- 帳號 ---------- */
+// 沒填 Firebase 設定時沒有登入功能，直接當訪客。gate 有值時整頁只顯示登入畫面。
+const CFG = window.FIREBASE_CONFIG;
+const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, del: k => { try { localStorage.removeItem(k); } catch {} } };
+let gate = null, acct = null, sdkUp = false, guestInfo = null;
+const G_BTN = '<button class="btn" data-act="guest">先不登入，只存在這台裝置</button>';
+function vGate() {
+  const g = gate, head = (h, p) => `<h1>${h}</h1><p>${p}</p>`;
+  const had = guestInfo?.txs || guestInfo?.items ? `<p class="small">這台裝置原本有 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，登入後會問你要不要搬進帳號。</p>` : '';
+  return `<div class="gate"><img src="icons/icon.svg" alt="" width="88" height="88">${{
+    out: () => head('牙材庫存', '用 Google 帳號登入，手機和電腦會看到同一份庫存。') + `<p class="err"${g.msg ? '' : ' hidden'}>${esc(g.msg)}</p><button class="btn main" data-act="sign-in"${sdkUp ? '' : ' disabled'}>${sdkUp ? '用 Google 帳號登入' : '準備登入中…'}</button>${G_BTN}${had}`,
+    loading: () => head('登入中', '正在確認帳號…'),
+    denied: () => head('這個帳號還沒開通', '請把下面這個 Gmail 加進 Firebase 的 allowedUsers 名單，再按重新整理。') + `<p><b>${esc(g.email)}</b></p><button class="btn main" data-act="reload">重新整理</button><button class="btn" data-act="sign-out-go">換一個帳號</button>${G_BTN}`,
+    error: () => head('現在不能登入', esc(g.msg)) + `<button class="btn main" data-act="reload">重新整理</button>${G_BTN}`,
+  }[g.st]()}</div>`;
+}
+const setGate = (st, o = {}) => { gate = { st, ...o }; close(); render(); };
+function vAccount() {
+  if (!CFG) return '';
+  if (!acct) return `<section class="panel pad" style="margin-top:0"><h2>帳號</h2><p class="muted small" style="margin:4px 0 12px">現在沒有登入，資料只存在這台裝置。登入後手機和電腦會看到同一份。</p><button class="btn main" data-act="to-login">用 Google 帳號登入</button></section>`;
+  return `<section class="panel pad" style="margin-top:0"><h2>帳號</h2><p style="margin:4px 0">${esc(acct.email)}</p><p class="small" id="sync-line">${syncLine()}</p><div class="row" style="margin-top:12px"><button class="btn" data-act="sign-out">登出</button>${guestInfo?.items || guestInfo?.txs ? '<button class="btn" data-act="move-ask">搬這台裝置的舊紀錄</button>' : ''}</div></section>`;
+}
+function syncLine() {
+  const s = Cloud.status(), p = s.pending ? `有 ${s.pending} 筆還沒上傳` : '';
+  if (s.err) return `<span class="err">${esc(s.err)}${p ? '，' + p : ''}</span>`;
+  if (!s.online) return `沒有網路，${p ? p + '，' : ''}連上後會自動同步`;
+  return p ? `正在上傳，${p}` : s.ready ? '已經全部同步' : '正在連線…';
+}
+const uidDB = uid => Store.GUEST + '-' + uid;
+async function peekGuest() {
+  const r = await Store.peek(Store.GUEST), i = M.live(r.items), t = M.live(r.txs);
+  guestInfo = { items: i.length, txs: t.length, data: r, sig: `${i.length}.${t.length}.${Math.max(0, ...[...i, ...t].map(x => x.updatedAt || 0))}` };
+}
+async function useGuest() { acct = null; gate = null; await Store.open(Store.GUEST); render(); }
+async function useAccount(u) { await Store.open(uidDB(u.uid), { cloud: true }); acct = u; gate = null; ls.set('dm-mode', 'account'); ls.set('dm-user', JSON.stringify(u)); await peekGuest(); render(); }
+let userTurn = 0;
+const hooks = {
+  async user(u) {
+    const me = ++userTurn;
+    if (!u) { const was = acct; acct = null; return setGate('out', was ? { msg: '登入已經過期，請再登入一次。還沒上傳的紀錄都留著。' } : { msg: gate?.msg }); }
+    if (acct && acct.uid !== u.uid) acct = null;
+    if (!acct) setGate('loading');
+    const a = await Cloud.allowed(); if (me !== userTurn) return;
+    if (a === 'no') { acct = null; return setGate('denied', { email: u.email }); }
+    if (a === 'offline' && !acct) return setGate('error', { msg: '第一次登入需要網路，連上網路後再重新整理。' });
+    if (!acct) await useAccount(u);
+    if (me === userTurn) Cloud.start();
+  },
+  denied() { const e = acct?.email; Cloud.stop(); acct = null; setGate('denied', { email: e }); },
+  signInError(m) { if (m && gate) setGate('out', { msg: m }); },
+  status() { const l = $('#sync-line'); if (l) l.innerHTML = syncLine(); const d = !!Cloud.status().err !== !!$('#tabs .dot'); if (d && !gate && !sheet.open) { keepCart(); render(); } },
+  ready() { if (!gate) { keepCart(); render(); } if (guestInfo && (guestInfo.items || guestInfo.txs) && ls.get('dm-moved:' + acct.uid) !== guestInfo.sig && !sheet.open) acts['move-ask'](); },
+};
+async function connect() {
+  try { await Cloud.init(CFG, hooks); sdkUp = true; if (gate?.st === 'out') render(); }
+  catch (e) { console.error(e); if (!acct) setGate('error', { msg: '登入元件載入失敗，檢查網路後重新整理。' }); }
 }
 
 /* ---------- 對話框 ---------- */
@@ -375,7 +438,7 @@ const acts = {
   tmode: d => { hush(); if (ui.mode !== d.v) ui.cart.clear(); keepCart(); ui.mode = d.v; ui.sel = null; render(); },
   tooth: d => { const n = +d.n; if (ui.mode === 'view') return itemSheet(M.toothId(n)); keepCart(); ui.cart.set(n, (ui.cart.get(n) || 0) + 1); render(); $(`.t[data-n="${n}"]`)?.focus({ preventScroll: true }); },
   'cart-less': d => { const n = +d.n, v = ui.cart.get(n) - 1; keepCart(); v > 0 ? ui.cart.set(n, v) : ui.cart.delete(n); render(); },
-  'tooth-safe': () => show('膠牙警戒線', `<form id="tsafe" style="display:grid;gap:14px"><label class="f"><span>每個牙位低於幾顆要提醒</span><input name="safe" inputmode="decimal" value="${esc(state.meta.toothSafe ?? '')}" placeholder="空白就不提醒"></label><div class="chips"><label><input type="radio" name="scope" value="used" checked>記過的牙位，之後新記的也套用</label><label><input type="radio" name="scope" value="all">全部 32 個牙位</label></div><p class="muted small">個別牙位要不一樣，點牙位後按「修改警戒線與備註」。</p><p class="err" hidden></p><button class="btn main">套用</button></form>`, '[name=safe]'),
+  'tooth-safe': () => show('膠牙警戒線', `<form id="tsafe" style="display:grid;gap:14px"><label class="f"><span>每個牙位低於幾顆要提醒</span><input name="safe" inputmode="decimal" value="${esc(Store.pref('toothSafe') ?? '')}" placeholder="空白就不提醒"></label><div class="chips"><label><input type="radio" name="scope" value="used" checked>記過的牙位，之後新記的也套用</label><label><input type="radio" name="scope" value="all">全部 32 個牙位</label></div><p class="muted small">個別牙位要不一樣，點牙位後按「修改警戒線與備註」。</p><p class="err" hidden></p><button class="btn main">套用</button></form>`, '[name=safe]'),
   ltype: d => { ui.logType = d.v; ui.logLimit = 80; render(); }, more: () => { ui.logLimit += 80; render(); }, period: d => { ui.period = d.v; render(); },
   step: d => { const i = $('#rec').elements.qty, v = parseNum(i.value) || 0; const neg = $('#rec').dataset.type === 'adjust' && $('#rec').dataset.tx; i.value = neg ? M.round(v + +d.v) : Math.max($('#rec').dataset.type === 'adjust' ? 0 : 1, M.round(v + +d.v)); syncRec(); },
   pick: d => { pickId = d.id; drawPick(); const f = $('#rec'), p = D.txs.filter(x => x.itemId === d.id && x.type === 'in' && x.price != null).sort(M.sortTx)[0]; if (!f.dataset.tx) f.elements.price.value = p?.price ?? ''; if (f.dataset.type === 'adjust' && !f.dataset.tx) f.elements.qty.value = D.stock(d.id).stock; syncRec(); },
@@ -384,9 +447,18 @@ const acts = {
   'save-next': () => saveRec($('#rec'), true),
   'undo-ask': () => { const at = state.meta.snapshot.at, n = D.txs.filter(t => (t.updatedAt || 0) > at + 60000).length; show('復原上次匯入', `<p>會回到匯入前的樣子。${n ? `匯入之後又新增或修改過的 ${n} 筆紀錄也會一起消失，` : ''}復原後不能再改回來。</p><div class="row"><button class="btn danger grow" data-act="undo-import">復原</button><button class="btn grow" data-act="close">不要復原</button></div>`); },
   export: doExport, import: doImport, 'import-go': goImport, 'undo-import': undoImport,
-  theme: d => { try { d.v ? localStorage.setItem('theme', d.v) : localStorage.removeItem('theme'); } catch {} d.v ? document.documentElement.dataset.theme = d.v : delete document.documentElement.dataset.theme; render(); },
-  wipe: () => show('清除全部資料', `<p>會刪掉這台裝置上的所有品項、膠牙和紀錄，刪了就救不回來。建議先匯出一份 Excel。</p><div class="row"><button class="btn grow" data-act="export">先匯出 Excel</button><button class="btn danger grow" data-act="wipe-go">全部刪除</button></div>`),
-  async 'wipe-go'() { await setMeta('snapshot', undefined); await setMeta('toothSafe', undefined); await replaceAll({ items: [], txs: [] }); close(); toast('已清除全部資料'); },
+  theme: d => { try { d.v ? localStorage.setItem('dm-theme', d.v) : localStorage.removeItem('dm-theme'); } catch {} d.v ? document.documentElement.dataset.theme = d.v : delete document.documentElement.dataset.theme; render(); },
+  wipe: () => show('清除全部資料', `<p>會刪掉${acct ? '帳號裡的所有品項、膠牙和紀錄，其他登入的裝置也會一起清掉' : '這台裝置上的所有品項、膠牙和紀錄'}，刪了就救不回來。建議先匯出一份 Excel。</p><div class="row"><button class="btn grow" data-act="export">先匯出 Excel</button><button class="btn danger grow" data-act="wipe-go">全部刪除</button></div>`),
+  async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPref('toothSafe', null); } else await Store.empty(Store.GUEST); close(); toast('已清除全部資料'); },
+  reload: () => location.reload(),
+  'sign-in': () => { Cloud.signIn().then(m => { if (m) setGate('out', { msg: m }); }).catch(e => { console.error(e); setGate('out', { msg: '登入沒有成功，請再試一次。' }); }); },
+  guest: () => { ls.set('dm-mode', 'guest'); location.reload(); }, 'to-login': () => { ls.del('dm-mode'); location.reload(); },
+  'sign-out': () => { const n = Cloud.status().pending; show('登出', `<p>${n ? `<b class="neg">還有 ${n} 筆沒有上傳，現在登出會不見。</b>請先連上網路，等設定頁顯示「已經全部同步」再登出。` : '這台裝置上的資料會清掉，雲端的還在，再登入就會回來。'}</p><div class="row"><button class="btn ${n ? 'danger' : 'main'} grow" data-act="sign-out-go">${n ? '還是要登出' : '登出'}</button><button class="btn grow" data-act="close">取消</button></div>`); },
+  async 'sign-out-go'() { const had = Store.isAccount(); userTurn = Infinity; acct = null; ls.del('dm-mode'); ls.del('dm-user'); await Cloud.signOut(); if (had) await Store.destroy(); location.reload(); },
+  'move-ask': () => show('搬進帳號', `<p>這台裝置上有沒登入時記的 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，要搬進 ${esc(acct.email)} 嗎？</p><p class="muted small">帳號裡有同名的品項會合成一項，期初庫存以帳號裡的為準。</p><div class="row"><button class="btn main grow" data-act="move-go">搬進帳號</button><button class="btn grow" data-act="move-no">先不要</button></div>`),
+  'move-no': () => { ls.set('dm-moved:' + acct.uid, guestInfo.sig); close(); },
+  async 'move-go'() { const r = M.mergeGuest(state, guestInfo.data); if (Store.pref('toothSafe') == null) { const v = guestInfo.data.prefs.find(p => p.id === 'main')?.toothSafe ?? guestInfo.data.meta.find(x => x.k === 'toothSafe')?.v; if (v != null) await Store.setPref('toothSafe', v); } await put(r); ls.set('dm-moved:' + acct.uid, guestInfo.sig); show('搬好了', `<p>搬進 ${r.items.length} 個新品項、${r.txs.length} 筆紀錄。要清掉沒登入時存在這台裝置的那份嗎？帳號裡的不受影響。</p><div class="row"><button class="btn main grow" data-act="move-clear">清掉舊的那份</button><button class="btn grow" data-act="close">先留著</button></div>`); },
+  async 'move-clear'() { await Store.empty(Store.GUEST); await peekGuest(); close(); render(); toast('已清掉舊的那份'); },
   async install() { const p = ui.install; ui.install = null; p.prompt(); await p.userChoice; render(); },
 };
 let busy = false;
@@ -417,17 +489,23 @@ document.addEventListener('submit', e => {
   });
   else if (f.id === 'tsafe') run(async () => {
     const v = parseNum(f.elements.safe.value); if (Number.isNaN(v) || v < 0) return fail(f, '要填 0 以上的數字，不提醒就留空白。', 'safe');
-    const l = f.elements.scope.value === 'all' ? M.TEETH.map(tooth) : D.teeth; await setMeta('toothSafe', v ?? undefined); await put({ items: l.map(i => ({ ...i, safe: v })) }); close(); toast('已套用警戒線');
+    const l = f.elements.scope.value === 'all' ? M.TEETH.map(tooth) : D.teeth; await Store.setPref('toothSafe', v); await put({ items: l.map(i => ({ ...i, safe: v })) }); close(); toast('已套用警戒線');
   });
 });
-addEventListener('hashchange', () => { close(); ui.cart.clear(); ui.mode = 'view'; render(); });
+addEventListener('hashchange', () => { if (gate) return; close(); ui.cart.clear(); ui.mode = 'view'; render(); });
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.install = e; if (tab() === 'settings') render(); });
-onChange(() => { keepCart(); render(); });
+onChange(() => { if (!gate) { keepCart(); render(); } });
 
 /* ---------- 啟動 ---------- */
 try {
-  await open(); render();
-  if (new URLSearchParams(location.search).has('new')) { history.replaceState(null, '', location.pathname + '#stock'); recordSheet(); }
+  const mode = ls.get('dm-mode'); let who = null; try { who = JSON.parse(ls.get('dm-user')); } catch {}
+  if (!CFG || mode === 'guest') await useGuest();
+  else {
+    if (mode === 'account' && who?.uid) await useAccount(who); // 先用這台裝置存著的，沒網路也能馬上用
+    else { gate = { st: 'out' }; await peekGuest(); render(); }
+    connect();
+  }
+  if (!gate && new URLSearchParams(location.search).has('new')) { history.replaceState(null, '', location.pathname + '#stock'); recordSheet(); }
   navigator.storage?.persist?.();
 } catch (e) { console.error(e); view.innerHTML = `<div class="panel empty"><h2>開不了資料庫</h2><p>這個瀏覽器不讓網頁存資料，常見原因是無痕模式。請用一般視窗開啟。</p></div>`; }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

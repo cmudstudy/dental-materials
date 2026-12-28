@@ -4,7 +4,7 @@
 import hashlib, json, pathlib, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FILES = ["index.html", "manifest.webmanifest"] + sorted(
-    str(p.relative_to(ROOT)) for d in ("css", "js", "icons", "vendor") for p in (ROOT / d).iterdir() if p.suffix != ".txt")
+    str(p.relative_to(ROOT)) for d in ("css", "js", "icons", "vendor") for p in (ROOT / d).rglob("*") if p.is_file() and p.suffix != ".txt")
 h = hashlib.sha256()
 for f in FILES:
     h.update(f.encode()); h.update((ROOT / f).read_bytes())

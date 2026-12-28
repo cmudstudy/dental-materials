@@ -153,7 +153,7 @@ function hash(s) {
 export function parseWorkbook(wb) {
   const out = { items: [], teeth: [], txs: [], warnings: [], sheets: [] };
   const seen = new Set();
-  const cleanId = v => { const s = text(v); if (!s || seen.has(s)) return ''; seen.add(s); return s; }; // 在 Excel 複製整列會連 ID 一起複製，第二筆起當新的
+  const cleanId = v => { const s = text(v); if (!/^(?!__)[\w-]{1,80}$/.test(s) || seen.has(s)) return ''; seen.add(s); return s; }; // 在 Excel 複製整列會連 ID 一起複製，第二筆起當新的
   const warn = (r, m) => out.warnings.push(`「${r._sheet}」第 ${r._row} 列：${m}`);
   for (const ws of wb.worksheets) {
     const n = ws.name;

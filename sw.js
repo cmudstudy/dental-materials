@@ -1,6 +1,6 @@
 // 由 tools/build_sw.py 產生，不要手改
-const CACHE = 'dental-materials-eca8f72c1a0c';
-const FILES = ["./", "index.html", "manifest.webmanifest", "css/app.css", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/icon.svg", "js/app.js", "js/arch.js", "js/excel.js", "js/model.js", "js/store.js", "js/theme.js", "vendor/exceljs.min.js"];
+const CACHE = 'dental-materials-0b5c2f482e34';
+const FILES = ["./", "index.html", "manifest.webmanifest", "css/app.css", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/icon.svg", "js/app.js", "js/arch.js", "js/cloud.js", "js/excel.js", "js/firebase-config.js", "js/model.js", "js/store.js", "js/theme.js", "vendor/exceljs.min.js", "vendor/firebase/app.js", "vendor/firebase/auth.js", "vendor/firebase/firestore.js"];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('dental-materials-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

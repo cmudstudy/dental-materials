@@ -1,0 +1,25 @@
+rules_version = '2';
+// 牙材庫存的 Firestore 規則。改了要整段貼到 Firebase 主控台「Firestore Database > 規則」並按發布。
+// 1. 只有 allowedUsers 名單裡的 Gmail 能用（文件 ID 是小寫的 Gmail 地址）。
+// 2. 每個人只能讀寫 users/<自己的登入編號>/ 底下的 items、txs、prefs。
+// 3. 每次寫入都要帶伺服器時間 updatedAt，網站才能只讀有變動的；不能真的刪除。
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function listed() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/allowedUsers/$(request.auth.token.email));
+    }
+
+    // 名單：只能查自己在不在名單裡，不能列出別人，也不能自己加
+    match /allowedUsers/{email} {
+      allow get: if request.auth != null && request.auth.token.email == email;
+    }
+
+    match /users/{uid}/{col}/{id} {
+      allow read: if listed() && request.auth.uid == uid && col in ['items', 'txs', 'prefs'];
+      allow create, update: if listed() && request.auth.uid == uid && col in ['items', 'txs', 'prefs']
+        && request.resource.data.updatedAt == request.time;
+    }
+  }
+}

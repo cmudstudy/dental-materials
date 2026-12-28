@@ -105,7 +105,7 @@ with sync_playwright() as p:
     d.value.save_as(OUT/"off.xlsx"); ok(True, "離線也能匯出"); cx.set_offline(False)
     ms = []; g.evaluate("location.hash='stock'"); g.click("#fab"); g.click("#rec [data-act=save-next]"); ok("先選一個品項" in g.inner_text("#rec .err"), "沒選品項會提示"); act("close")
     act("theme", "[data-v=dark]") if g.locator("[data-act=theme]").count() else (go("settings"), act("theme", "[data-v=dark]")); go("teeth"); shot("13-dark-teeth"); go("stock"); shot("14-dark-stock")
-    g.evaluate("localStorage.removeItem('theme');delete document.documentElement.dataset.theme"); g.set_viewport_size({"width": 1280, "height": 860})
+    g.evaluate("localStorage.removeItem('dm-theme');delete document.documentElement.dataset.theme"); g.set_viewport_size({"width": 1280, "height": 860})
     for t in ("stock", "teeth", "stats"): go(t); shot("20-desk-" + t); noover("桌機 " + t)
     g.set_viewport_size({"width": 340, "height": 700})
     for t in ("stock", "teeth", "log", "stats", "settings"): go(t); noover("小手機 " + t)

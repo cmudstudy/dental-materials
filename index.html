@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>牙材庫存</title>
 <meta name="description" content="牙材與膠牙的庫存、購買與消耗紀錄">
 <meta name="theme-color" content="#e7eeec" media="(prefers-color-scheme: light)">
@@ -23,6 +22,7 @@
 <dialog id="sheet"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>請開啟 JavaScript 才能使用。</noscript>
+<script src="js/firebase-config.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

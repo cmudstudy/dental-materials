@@ -16,3 +16,15 @@ jobs:
           pip install playwright openpyxl
           playwright install --with-deps chromium
           python3 tests/e2e.py
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: 登入與同步實測（Firebase 模擬器）
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/fb" && npm i --no-audit --no-fund --legacy-peer-deps --prefix "$RUNNER_TEMP/fb" firebase-tools@14 firebase@13.5.1 @firebase/rules-unit-testing
+          TOOLS="$RUNNER_TEMP/fb" sh tests/firebase/run.sh
