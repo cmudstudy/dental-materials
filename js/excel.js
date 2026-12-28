@@ -47,11 +47,11 @@ export function buildWorkbook(ExcelJS, st) {
   ] });
 
   // 目前庫存用「品名」對，不用編號：原表就是因為漏填編號才沒算進去
-  const w1 = sheet(S.items, [['編號', 9], ['類別', 11], ['品名', 28], ['品牌', 14], ['規格', 20], ['單位', 7], ['期初庫存', 10], ['目前庫存', 10], ['安全庫存警戒線', 15], ['庫存狀態', 11], ['存放位置', 26], ['備註 / 保養禁忌', 40]],
-    goods.map((i, k) => { const r = k + 2, s = sm.get(i.id).stock; return [i.code, i.cat, i.name, i.brand || null, i.spec || null, i.unit || null, Number(i.opening) || 0,
-      f(`G${r}+SUMIFS(${col(S.buy, 'D')},${col(S.buy, 'C')},C${r},${col(S.buy, 'K')},"已到貨")-SUMIFS(${col(S.use, 'D')},${col(S.use, 'C')},C${r})+SUMIFS(${col(S.adj, 'D')},${col(S.adj, 'C')},C${r})`, s),
-      num(i.safe), f(statusF(`H${r}`, `I${r}`), STATUS_LABEL[statusOf(i, s)]), i.loc || null, i.note || null, i.id]; }));
-  colorStatus(w1, 'J2:J1000');
+  const w1 = sheet(S.items, [['編號', 9], ['類別', 11], ['品名', 28], ['品牌', 14], ['規格', 20], ['期初庫存', 10], ['目前庫存', 10], ['安全庫存警戒線', 15], ['庫存狀態', 11], ['備註 / 保養禁忌', 40]],
+    goods.map((i, k) => { const r = k + 2, s = sm.get(i.id).stock; return [i.code, i.cat, i.name, i.brand || null, i.spec || null, Number(i.opening) || 0,
+      f(`F${r}+SUMIFS(${col(S.buy, 'D')},${col(S.buy, 'C')},C${r},${col(S.buy, 'K')},"已到貨")-SUMIFS(${col(S.use, 'D')},${col(S.use, 'C')},C${r})+SUMIFS(${col(S.adj, 'D')},${col(S.adj, 'C')},C${r})`, s),
+      num(i.safe), f(statusF(`G${r}`, `H${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, i.id]; }));
+  colorStatus(w1, 'I2:I1000');
 
   const buy = pick('in', false);
   const w2 = sheet(S.buy, [['購買日期', 12, 'yyyy/mm/dd'], ['編號', 9], ['品名', 28], ['購買數量', 10], ['單價 (TWD)', 11, '#,##0.##'], ['雜費', 9, '#,##0.##'], ['總金額 (TWD)', 13, '#,##0.##'], ['購買通路', 16], ['窗口', 14], ['付款狀態', 10], ['到貨狀態', 10], ['發票 / 收據備註', 30]],
@@ -112,6 +112,7 @@ const text = v => v === null || v === undefined ? '' : v instanceof Date ? toDat
 
 const has = (...a) => h => a.some(x => h.startsWith(norm(x)));
 const is = (...a) => h => a.some(x => h === norm(x));
+// 舊表的「單位」「存放位置」欄只認得、不存，免得被併進備註
 const COLS = {
   items: { id: is(ID), code: is('編號'), cat: is('類別'), name: is('品名'), brand: is('品牌'), spec: has('規格'), unit: is('單位'), opening: is('期初庫存'), safe: has('安全庫存', '警戒線'), loc: is('存放位置'), note: has('備註') },
   tx: { id: is(ID), date: is('日期', '購買日期'), code: is('編號'), name: is('品名'), tooth: is('牙位'), kind: is('類型'), qty: has('購買數量', '消耗數量', '領用消耗數量', '調整數量', '數量'), price: has('單價'), fee: h => /雜費/.test(h), total: has('總金額'), vendor: has('購買通路'), contact: has('窗口', '業務'), paid: is('付款狀態'), arrived: is('到貨狀態'), use: has('使用用途', '用途'), note: has('操作項目說明', '發票', '說明', '備註') },
@@ -166,7 +167,7 @@ export function parseWorkbook(wb) {
         const name = text(r.name); if (!name) { if (text(r.code) || text(r.cat)) warn(r, '沒有品名，略過'); continue; }
         const safe = toNum(r.safe);
         if (text(r.opening) && toNum(r.opening) === null) warn(r, `期初庫存「${text(r.opening)}」不是數字，當作 0`);
-        out.items.push({ id: cleanId(r.id), code: text(r.code), cat: text(r.cat) || '其他', name, brand: text(r.brand), spec: text(r.spec), unit: text(r.unit), opening: toNum(r.opening) ?? 0, safe, loc: text(r.loc), note: withExtra(r.note, r._extra) });
+        out.items.push({ id: cleanId(r.id), code: text(r.code), cat: text(r.cat) || '其他', name, brand: text(r.brand), spec: text(r.spec), opening: toNum(r.opening) ?? 0, safe, note: withExtra(r.note, r._extra) });
       }
     } else if (type === 'tooth') {
       const rows = rowsOf(ws, COLS.tooth, ['tooth']); if (!rows) { out.warnings.push(`「${n}」找不到「牙位」欄，整張略過`); continue; }
@@ -218,7 +219,7 @@ export function parseWorkbook(wb) {
 
 /* ---------- 比對：算出要寫入什麼，先給使用者看過再寫 ---------- */
 const same = (a, b, keys) => keys.every(k => (a[k] ?? '') === (b[k] ?? ''));
-const IK = ['code', 'cat', 'name', 'brand', 'spec', 'unit', 'opening', 'safe', 'loc', 'note'];
+const IK = ['code', 'cat', 'name', 'brand', 'spec', 'opening', 'safe', 'note'];
 const TK = ['itemId', 'type', 'date', 'qty', 'price', 'fee', 'vendor', 'contact', 'paid', 'arrived', 'use', 'note'];
 
 export function planImport(st, parsed, mode = 'merge') {
@@ -238,7 +239,7 @@ export function planImport(st, parsed, mode = 'merge') {
     if (!hit) { hit = byName(f.name); fill = !!hit; }
     if (hit) {
       const next = { ...hit };
-      if (fill) { for (const k of ['brand', 'spec', 'unit', 'loc', 'note']) if (!next[k] && f[k]) next[k] = f[k]; if (next.safe == null && f.safe != null) next.safe = f.safe; }
+      if (fill) { for (const k of ['brand', 'spec', 'note']) if (!next[k] && f[k]) next[k] = f[k]; if (next.safe == null && f.safe != null) next.safe = f.safe; }
       else { Object.assign(next, f); if (!f.code) next.code = hit.code; }
       if (!same(hit, next, IK)) { pool.set(hit.id, next); touched.add(hit.id); }
       if (f.code) fileCode.set(f.code, hit.id);

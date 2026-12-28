@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -60,11 +60,11 @@ function gauge(i, s) {
   const n = D.stock(i.id).stock, safe = Number(i.safe) || 0, max = Math.max(safe * 2, n, 1);
   return `<div class="gauge ${s}" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, n / max * 100))}%"></i>${safe ? `<u style="left:${safe / max * 100}%"></u>` : ''}</div>`;
 }
-const subOf = i => [i.brand, i.spec, i.loc].filter(Boolean).map(esc).join('，');
+const subOf = i => [i.brand, i.spec].filter(Boolean).map(esc).join('，');
 function itemRow(i) {
   const s = D.status(i), { stock, coming } = D.stock(i.id), sub = subOf(i);
   return `<li><button class="name" data-act="item" data-id="${esc(i.id)}">${esc(i.name)}${sub ? `<span class="sub">${sub}</span>` : ''}</button>
-<div class="qty ${s}"><b>${nf(stock)}</b><small>${esc(i.unit || '')}</small></div>
+<div class="qty ${s}"><b>${nf(stock)}</b></div>
 <div class="meter">${badge(s)}${gauge(i, s)}${coming ? `<span class="small muted">還有 ${nf(coming)} 未到貨</span>` : ''}</div>
 <div class="acts"><button class="btn sm" data-act="use1" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 消耗 1">用 1</button><button class="btn sm" data-act="record" data-type="in" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 新增">新增</button></div></li>`;
 }
@@ -82,11 +82,11 @@ function vStock() {
 <div class="chips" role="group" aria-label="依狀態篩選">${['out', 'low', 'ok', 'idle'].map(k => k === 'idle' && !n[k] ? '' : `<button data-act="st" data-v="${k}" aria-pressed="${ui.st === k}">${badge(k)}<b>${n[k]}</b></button>`).join('')}</div>
 ${tn.length || coming ? `<p class="small" style="margin-top:12px">${tn.length ? `膠牙有 ${tn.length} 個牙位要補：<a class="link" href="#teeth">${tn.slice(0, 6).map(M.toothLabel).join('、')}${tn.length > 6 ? '…' : ''}</a>　` : ''}${coming ? `<button class="link" data-act="coming">${coming} 項還沒到貨</button>` : ''}</p>` : ''}</div>
 ${need.length ? `<section><h2 style="margin-bottom:8px">要補貨</h2><ul class="panel need">${need.slice(0, 5).map(i => `<li><button class="name" style="text-align:left;font-weight:600" data-act="item" data-id="${esc(i.id)}">${esc(i.name)}</button><span class="small">剩 <b class="${D.stock(i.id).stock <= 0 ? 'neg' : ''}">${nf(D.stock(i.id).stock)}</b>，警戒線 ${nf(i.safe)}</span><button class="btn sm" data-act="record" data-type="in" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 新增">新增</button></li>`).join('')}${need.length > 5 ? `<li><button class="link" style="text-align:left" data-act="need-all">看全部 ${need.length} 項</button></li>` : ''}</ul></section>` : ''}
-<section id="all"><h2 style="margin-bottom:8px">全部品項</h2><input type="search" id="q" placeholder="找品名、規格、存放位置" aria-label="搜尋品項" value="${esc(ui.q)}">
+<section id="all"><h2 style="margin-bottom:8px">全部品項</h2><input type="search" id="q" placeholder="找品名、品牌、規格" aria-label="搜尋品項" value="${esc(ui.q)}">
 <div class="chips scroll" style="margin-top:10px" role="group" aria-label="依類別篩選"><button data-act="cat" data-v="" aria-pressed="${!ui.cat}">全部</button>${cats().map(c => `<button data-act="cat" data-v="${esc(c)}" aria-pressed="${ui.cat === c}">${esc(c)}</button>`).join('')}</div>
 <div id="list">${stockList()}</div></section>`;
 }
-const hit = (i, q) => !q || M.normName([i.code, i.name, i.brand, i.spec, i.loc, i.note, i.cat].join(' ')).includes(M.normName(q));
+const hit = (i, q) => !q || M.normName([i.code, i.name, i.brand, i.spec, i.note, i.cat].join(' ')).includes(M.normName(q));
 function stockList() {
   const l = D.goods.filter(i => (!ui.cat || i.cat === ui.cat) && (!ui.st || D.status(i) === ui.st || (ui.st === 'need' && ['out', 'low'].includes(D.status(i)))) && hit(i, ui.q));
   if (!l.length) return `<p class="muted" style="padding:22px 2px">${D.goods.length ? '沒有符合的品項。<button class="link" data-act="clear-f">清除篩選</button>' : '還沒有品項。'}</p>`;
@@ -161,7 +161,7 @@ function vStats() {
   return head + `<section class="panel pad"><dl class="figs" style="margin:0"><div><dt>花費</dt><dd>${money(s.spend)}</dd></div>${s.unpaid ? `<div><dt>其中還沒付款</dt><dd class="neg">${money(s.unpaid)}</dd></div>` : ''}<div><dt>消耗數量</dt><dd>${nf(s.usedTotal)}</dd></div></dl></section>
 ${ms.length > 1 ? `<section class="panel pad"><h2>每月花費</h2><div class="cols">${ms.map((m, k) => `<div tabindex="0" class="${vals[k] && (ms.length <= 6 || vals[k] === mx) ? '' : 'tip'}" aria-label="${m} ${money(vals[k])}"><i style="height:${vals[k] / mx * 100}%"><em>${money(vals[k])}</em></i></div>`).join('')}</div><div class="xl" aria-hidden="true">${ms.map((m, k) => `<span>${k % skip ? '' : `${+m.slice(5)}月${m.endsWith('-01') || !k ? `<br>${m.slice(0, 4)}` : ''}`}</span>`).join('')}</div>
 <details><summary>看表格</summary><table><tr><th>月份</th><th class="r">花費</th></tr>${ms.map((m, k) => `<tr><td>${m}</td><td class="r">${money(vals[k])}</td></tr>`).join('')}</table></details></section>` : ''}
-<div class="two"><section class="panel pad"><h2 style="margin-bottom:6px">用最多的</h2>${s.used.length ? bars(s.used.slice(0, 10), nm, (k, v) => `${nf(v)} ${esc(D.byId.get(k).unit || '')}`) : '<p class="muted">這段期間沒有消耗紀錄。</p>'}</section>
+<div class="two"><section class="panel pad"><h2 style="margin-bottom:6px">用最多的</h2>${s.used.length ? bars(s.used.slice(0, 10), nm, (k, v) => nf(v)) : '<p class="muted">這段期間沒有消耗紀錄。</p>'}</section>
 <section class="panel pad"><h2 style="margin-bottom:6px">花在哪一類</h2>${s.cat.length ? bars(s.cat, k => k, (k, v) => money(v)) : '<p class="muted">這段期間沒有購買紀錄。</p>'}</section></div>`;
 }
 
@@ -260,20 +260,20 @@ function itemSheet(id) {
   const i = getItem(id); if (!i) return;
   const s = D.stock(i.id), st = D.status(i), T = M.isTooth(i), hist = D.txs.filter(t => t.itemId === i.id).sort(M.sortTx);
   const wait = hist.filter(t => t.type === 'in' && (t.arrived || '已到貨') !== '已到貨');
-  const info = [['廠別', T ? M.MAKERS[M.makerOf(i)] : ''], ['編號', T ? '' : i.code], ['類別', T ? '' : i.cat], ['品牌', i.brand], ['規格', i.spec], ['存放位置', i.loc], ['警戒線', i.safe ?? '不提醒'], ['備註', i.note]].filter(x => x[1] !== '' && x[1] != null);
-  show(T ? tTitle(i) : i.name, `<div><div class="big"><div><b class="${s.stock <= 0 && st === 'out' ? 'neg' : ''}">${nf(s.stock)}</b> ${esc(i.unit || '')}</div>${badge(st)}</div><div style="margin-top:12px">${gauge(i, st)}</div>${s.stock < 0 ? '<p class="err" style="margin-top:10px">帳面變成負的，表示有新增沒記到。數一下實際數量再按「盤點」。</p>' : ''}</div>
+  const info = [['廠別', T ? M.MAKERS[M.makerOf(i)] : ''], ['編號', T ? '' : i.code], ['類別', T ? '' : i.cat], ['品牌', i.brand], ['規格', i.spec], ['警戒線', i.safe ?? '不提醒'], ['備註', i.note]].filter(x => x[1] !== '' && x[1] != null);
+  show(T ? tTitle(i) : i.name, `<div><div class="big"><div><b class="${s.stock <= 0 && st === 'out' ? 'neg' : ''}">${nf(s.stock)}</b></div>${badge(st)}</div><div style="margin-top:12px">${gauge(i, st)}</div>${s.stock < 0 ? '<p class="err" style="margin-top:10px">帳面變成負的，表示有新增沒記到。數一下實際數量再按「盤點」。</p>' : ''}</div>
 <div class="row"><button class="btn main grow" data-act="record" data-type="out" data-id="${esc(i.id)}">消耗</button><button class="btn main grow" data-act="record" data-type="in" data-id="${esc(i.id)}">新增</button><button class="btn grow" data-act="record" data-type="adjust" data-id="${esc(i.id)}">盤點</button></div>
-${wait.length ? `<div><h3 class="lab">還沒到貨</h3><ul class="panel need" style="border-color:var(--line)">${wait.map(t => `<li><span>${dayLabel(t.date)}，${nf(t.qty)} ${esc(i.unit || '')}，${esc(t.arrived)}</span><span></span><button class="btn sm" data-act="arrive" data-id="${esc(t.id)}">到貨了</button></li>`).join('')}</ul></div>` : ''}
+${wait.length ? `<div><h3 class="lab">還沒到貨</h3><ul class="panel need" style="border-color:var(--line)">${wait.map(t => `<li><span>${dayLabel(t.date)}，${nf(t.qty)}，${esc(t.arrived)}</span><span></span><button class="btn sm" data-act="arrive" data-id="${esc(t.id)}">到貨了</button></li>`).join('')}</ul></div>` : ''}
 <dl class="info">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div><button class="link" data-act="edit-item" data-id="${esc(i.id)}">${T ? '修改警戒線與備註' : '修改品項'}</button></div>
 <div><h3 class="lab">紀錄</h3>${hist.length ? `<ul class="panel log">${hist.slice(0, 30).map(t => txRow(t, false)).join('')}</ul>` : '<p class="muted">還沒有紀錄。</p>'}</div>`);
 }
 
 function itemForm(id) {
-  const i = id ? getItem(id) : { cat: ui.cat || '', opening: '', safe: '', unit: '' }, T = M.isTooth(i);
+  const i = id ? getItem(id) : { cat: ui.cat || '', opening: '', safe: '' }, T = M.isTooth(i);
   const f = (n, l, v, x = '') => `<label class="f"><span>${l}</span><input name="${n}" value="${esc(v ?? '')}" ${x} autocomplete="off"></label>`;
   show(T ? tTitle(i) : id ? '修改品項' : '新增品項', `<form id="item-form" data-id="${esc(id || '')}" style="display:grid;gap:14px">
 ${T ? '' : f('name', '品名', i.name, 'required maxlength="80"') + `<div class="f"><span>類別</span><input name="cat" list="cats" value="${esc(i.cat)}" placeholder="選一個，或自己打新的" autocomplete="off"><datalist id="cats">${[...new Set([...M.DEFAULT_CATS, ...cats()])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>`}
-<div class="grid2">${f('opening', id ? '期初庫存' : '目前有幾個', i.opening, 'inputmode="decimal" placeholder="0"')}${f('safe', '警戒線', i.safe, 'inputmode="decimal" placeholder="空白就不提醒"')}${T ? '' : f('unit', '單位', i.unit, 'placeholder="支、顆、片"') + f('loc', '存放位置', i.loc) + f('brand', '品牌', i.brand) + f('spec', '規格', i.spec)}</div>
+<div class="grid2">${f('opening', id ? '期初庫存' : '目前有幾個', i.opening, 'inputmode="decimal" placeholder="0"')}${f('safe', '警戒線', i.safe, 'inputmode="decimal" placeholder="空白就不提醒"')}${T ? '' : f('brand', '品牌', i.brand) + f('spec', '規格', i.spec)}</div>
 <p class="muted small" style="margin-top:-6px">庫存等於或低於警戒線時，會列在「要補貨」。${id ? '期初庫存是開始記錄前就有的數量，要改現在的數量請用盤點。' : ''}</p>
 <label class="f"><span>備註、保養禁忌</span><textarea name="note">${esc(i.note ?? '')}</textarea></label><p class="err" hidden></p>
 <div class="row"><button class="btn main grow">儲存</button>${id && !T ? `<button type="button" class="btn danger" data-act="del-item" data-id="${esc(id)}">刪除</button>` : ''}</div></form>`, id ? '' : '[name=name]');
@@ -290,7 +290,7 @@ async function saveItem(form) {
   if (!T) {
     const name = v('name'); if (!name) return fail(form, '要填品名。', 'name');
     if (D.goods.some(i => i.id !== id && M.normName(i.name) === M.normName(name))) return fail(form, `已經有「${name}」了，換個名稱，或直接在那個品項記新增。`, 'name');
-    Object.assign(next, { name, cat: v('cat') || '其他', unit: v('unit'), loc: v('loc'), brand: v('brand'), spec: v('spec') });
+    Object.assign(next, { name, cat: v('cat') || '其他', brand: v('brand'), spec: v('spec') });
     if (!id) Object.assign(next, { id: M.uid(), code: M.nextCode(D.goods) });
   }
   await put({ items: [next] });
@@ -299,11 +299,14 @@ async function saveItem(form) {
 }
 
 /* ---------- 記一筆 ---------- */
-let pickId = null;
-function recordSheet({ type = 'out', itemId = null, txId = null, date, vendor = '' } = {}) {
+let pickId = null, rTeeth = false, rMaker = 'O';
+const rCart = new Map(); // 記一筆裡點的膠牙：O11 → 顆數
+const rCount = () => [...rCart.values()].reduce((a, b) => a + b, 0);
+const rMulti = f => rTeeth && !pickId && !f.dataset.tx && f.dataset.type !== 'adjust';
+function recordSheet({ type = 'out', itemId = null, txId = null, date, vendor = '', teeth = false } = {}) {
   const t = txId ? state.txs.find(x => x.id === txId) : null;
   if (t) { type = t.type; itemId = t.itemId; }
-  pickId = itemId;
+  pickId = itemId; rTeeth = teeth; rCart.clear(); rMaker = ui.maker;
   const v = t || { date: date || M.today(), qty: 1, vendor, paid: '已付款', arrived: '已到貨' };
   const lastPrice = itemId && !t ? D.txs.filter(x => x.itemId === itemId && x.type === 'in' && x.price != null).sort(M.sortTx)[0]?.price : null;
   const opt = (a, s) => a.map(o => `<option${o === s ? ' selected' : ''}>${o}</option>`).join('');
@@ -311,7 +314,7 @@ function recordSheet({ type = 'out', itemId = null, txId = null, date, vendor = 
 ${t ? `<p class="muted">${M.TX_LABEL[type]}</p>` : `<div class="seg">${['out', 'in', 'adjust'].map(k => `<label><input type="radio" name="type" value="${k}"${k === type ? ' checked' : ''}>${M.TX_LABEL[k]}</label>`).join('')}</div>`}
 <div><span class="lab">品項</span><div class="pick" id="pick"></div></div>
 <div class="grid2"><label class="f"><span>日期</span><input type="date" name="date" required value="${v.date}"></label>
-<div class="f"><span id="qlab">數量</span><div class="step"><button type="button" data-act="step" data-v="-1" aria-label="減 1">−</button><input name="qty" inputmode="${t && type === 'adjust' ? 'text' : 'decimal'}" aria-labelledby="qlab" value="${v.qty}" autocomplete="off"><button type="button" data-act="step" data-v="1" aria-label="加 1">＋</button></div></div></div>
+<div class="f" id="qbox"><span id="qlab">數量</span><div class="step"><button type="button" data-act="step" data-v="-1" aria-label="減 1">−</button><input name="qty" inputmode="${t && type === 'adjust' ? 'text' : 'decimal'}" aria-labelledby="qlab" value="${v.qty}" autocomplete="off"><button type="button" data-act="step" data-v="1" aria-label="加 1">＋</button></div></div></div>
 <div data-for="out"><span class="lab">用途</span><div class="chips">${[...new Set([...M.USES, ...(v.use ? [v.use] : [])])].map(u => `<label><input type="radio" name="use" value="${esc(u)}"${v.use === u ? ' checked' : ''}>${esc(u)}</label>`).join('')}</div></div>
 <div data-for="in" style="display:grid;gap:12px"><div class="grid2"><label class="f"><span>單價</span><input name="price" inputmode="decimal" value="${v.price ?? lastPrice ?? ''}" placeholder="可不填" autocomplete="off"></label><label class="f"><span>雜費（整筆）</span><input name="fee" inputmode="decimal" value="${v.fee ?? ''}" placeholder="0" autocomplete="off"></label><label class="f"><span>購買通路</span><input name="vendor" list="vendors" value="${esc(v.vendor ?? '')}" autocomplete="off"></label><label class="f"><span>窗口</span><input name="contact" value="${esc(v.contact ?? '')}" autocomplete="off"></label><label class="f"><span>到貨</span><select name="arrived">${opt([...new Set([...M.ARRIVED, v.arrived || '已到貨'])], v.arrived || '已到貨')}</select></label><label class="f"><span>付款</span><select name="paid">${opt([...new Set([...M.PAID, v.paid || '已付款'])], v.paid || '已付款')}</select></label></div>${vendorList()}</div>
 <label class="f"><span>說明</span><input name="note" value="${esc(v.note ?? '')}" placeholder="可不填" autocomplete="off"></label>
@@ -333,12 +336,21 @@ function drawPick(q, focus) {
     box.innerHTML = `<div class="picked"><span><b>${esc(tName(i))}</b> <span class="small muted">庫存 ${nf(D.stock(i.id).stock)}</span></span><button type="button" class="link" data-act="unpick">換一個</button></div>`;
     return;
   }
-  box.innerHTML = `<input id="pq" type="search" placeholder="打品名找，沒有就直接建立" aria-label="品項" autocomplete="off" value="${esc(q)}"><ul></ul>`;
+  if (rTeeth) { box.innerHTML = teethPick(); return; }
+  box.innerHTML = `<div class="pqrow"><input id="pq" type="search" placeholder="打品名找，沒有就直接建立" aria-label="品項" autocomplete="off" value="${esc(q)}"><button type="button" class="btn" data-act="rt-open">膠牙</button></div><ul></ul>`;
   fillPick(q); if (focus) $('#pq').focus();
+}
+function teethPick() {
+  const adj = $('#rec')?.dataset.type === 'adjust', m = rMaker;
+  const rows = [['右上', M.UPPER.slice(0, 8)], ['左上', M.UPPER.slice(8)], ['右下', M.LOWER.slice(0, 8)], ['左下', M.LOWER.slice(8)]];
+  return `<div class="tpick"><div class="row" style="align-items:center;justify-content:space-between"><div class="seg" role="group" aria-label="廠別" style="flex:1;max-width:260px">${Object.entries(M.MAKERS).map(([k, n]) => `<button type="button" data-act="rt-maker" data-v="${k}" aria-pressed="${m === k}">${n} ${k}</button>`).join('')}</div><button type="button" class="link" data-act="rt-close">改找其他品項</button></div>
+<p class="small muted">${adj ? '點要盤點的牙位。' : '點牙位，點一下加 1 顆，可以點好幾顆，原廠副廠也能一起記。'}</p>
+<div class="tgrid">${rows.map(([q, l]) => `<span class="small muted">${q}</span>${l.map(n => { const c = adj ? 0 : rCart.get(m + n) || 0; return `<button type="button" data-act="rt-tooth" data-n="${n}" aria-label="${m}${n} ${M.toothName(n)}${adj ? '' : ' 加 1 顆'}"${c ? ' aria-pressed="true"' : ''}>${n}${c ? `<i>${c}</i>` : ''}</button>`; }).join('')}`).join('')}</div>
+${adj ? '' : `<div class="chips">${rCart.size ? [...rCart].map(([k, v]) => `<button type="button" data-act="rt-less" data-k="${k}" aria-label="${k} 減 1 顆">${k} × ${v} <span aria-hidden="true">−</span></button>`).join('') : '<span class="muted small">還沒點牙位。</span>'}</div>`}</div>`;
 }
 function fillPick(q) {
   const l = searchPool(q), exact = l.some(i => M.normName(i.name) === M.normName(q));
-  $('#pick ul').innerHTML = l.slice(0, 40).map(i => `<li><button type="button" data-act="pick" data-id="${esc(i.id)}"><span>${esc(tName(i))}</span><span class="muted small">${nf(D.stock(i.id).stock)} ${esc(i.unit || '')}</span></button></li>`).join('')
+  $('#pick ul').innerHTML = l.slice(0, 40).map(i => `<li><button type="button" data-act="pick" data-id="${esc(i.id)}"><span>${esc(tName(i))}</span><span class="muted small">${nf(D.stock(i.id).stock)}</span></button></li>`).join('')
     + (q.trim() && !exact ? `<li><button type="button" data-act="create" data-name="${esc(q.trim())}"><b>建立「${esc(q.trim())}」</b></button></li>` : '')
     || '<li style="padding:10px 12px" class="muted small">還沒有品項，打品名就能建立。</li>';
 }
@@ -346,7 +358,9 @@ function syncRec() {
   const f = $('#rec'); if (!f) return;
   const type = f.elements.type?.value || f.dataset.type; f.dataset.type = type;
   $$('[data-for]', f).forEach(e => e.hidden = e.dataset.for !== type);
-  const edit = f.dataset.tx, abs = type === 'adjust' && !edit;
+  const edit = f.dataset.tx, abs = type === 'adjust' && !edit, multi = rMulti(f);
+  $('#qbox').hidden = multi;
+  if (multi) return syncTeeth(f, type);
   $('#qlab').textContent = abs ? '實際數到' : type === 'adjust' ? '調整數量' : type === 'in' ? '新增數量' : '消耗數量';
   const box = $('#after'), q = parseNum(f.elements.qty.value);
   if (!pickId || q === null || Number.isNaN(q)) { box.hidden = true; return; }
@@ -359,8 +373,38 @@ function syncRec() {
   box.hidden = false; box.className = 'after' + (next < 0 ? ' bad' : st === 'low' || st === 'out' ? ' warn' : '');
   box.textContent = `庫存 ${nf(now)} → ${nf(next)}` + (next < 0 ? '，會變成負的，確認一下數量' : st === 'out' ? '，用完了' : st === 'low' ? `，到警戒線 ${nf(i.safe)} 了` : '') + (type === 'in' && arr !== '已到貨' ? '（到貨後才加進庫存）' : '') + (total ? `。這筆 ${money(total)}` : '');
 }
+function syncTeeth(f, type) {
+  const box = $('#after'), n = rCount();
+  if (!n) { box.hidden = true; return; }
+  const neg = type === 'out' ? [...rCart].filter(([k, q]) => { const p = M.parseToothKey(k); return D.stock(M.toothId(p.n, p.m)).stock - q < 0; }).map(([k]) => k) : [];
+  const price = parseNum(f.elements.price.value), fee = parseNum(f.elements.fee.value), arr = f.elements.arrived.value;
+  const total = type === 'in' ? M.txTotal({ qty: n, price, fee }) : 0;
+  box.hidden = false; box.className = 'after' + (neg.length ? ' bad' : '');
+  box.textContent = `這次${M.TX_LABEL[type]}膠牙 ${n} 顆` + (neg.length ? `，${neg.join('、')} 庫存會變成負的，確認一下數量` : '') + (type === 'in' && arr !== '已到貨' ? '（到貨後才加進庫存）' : '') + (total ? `。這筆 ${money(total)}` : '');
+}
+async function saveTeeth(form, again) {
+  const g = n => form.elements[n]?.value?.trim?.() ?? '', type = form.dataset.type;
+  if (!rCart.size) return fail(form, '先點要記的牙位。');
+  if (!g('date')) return fail(form, '要選日期。', 'date');
+  let extra = { use: form.elements.use?.value || '' };
+  if (type === 'in') {
+    const price = parseNum(g('price')), fee = parseNum(g('fee'));
+    if (Number.isNaN(price) || price < 0) return fail(form, '單價要填數字，不知道就留空白。', 'price');
+    if (Number.isNaN(fee) || fee < 0) return fail(form, '雜費要填數字，沒有就留空白。', 'fee');
+    extra = { price, fee, vendor: g('vendor'), contact: g('contact'), arrived: g('arrived'), paid: g('paid') };
+  }
+  const c = [...rCart].map(([k, qty]) => { const p = M.parseToothKey(k); return { id: M.toothId(p.n, p.m), qty, p }; });
+  const items = c.filter(x => !D.byId.has(x.id)).map(x => newTooth(tooth(x.p.n, x.p.m)));
+  // 雜費是整筆的，只記在第一顆，總金額才不會重複算
+  const txs = c.map((x, k) => ({ id: M.uid(), type, itemId: x.id, date: g('date'), qty: x.qty, note: g('note'), ...extra, ...(type === 'in' && k ? { fee: null } : {}) }));
+  const n = rCount();
+  await put({ items, txs });
+  if (again) recordSheet({ type, date: g('date'), vendor: extra.vendor || '', teeth: true }); else close();
+  toast(`已記：膠牙${M.TX_LABEL[type]} ${n} 顆`, ['復原', undoTx(txs)]);
+}
 async function saveRec(form, again) {
   const g = n => form.elements[n]?.value?.trim?.() ?? '', type = form.dataset.type, edit = form.dataset.tx;
+  if (rMulti(form)) return saveTeeth(form, again);
   if (!pickId) { fail(form, '先選一個品項。'); $('#pq')?.focus(); return; }
   if (!g('date')) return fail(form, '要選日期。', 'date');
   let qty = parseNum(g('qty')); const abs = type === 'adjust' && !edit;
@@ -383,7 +427,7 @@ async function saveRec(form, again) {
 }
 function createInline(name) {
   const cat = /^(bur\b|bur-|fg)/i.test(name) ? '車針' : ui.cat || '其他';
-  $('#pick').innerHTML = `<div class="new" id="newitem"><b>建立「${esc(name)}」</b><div class="grid2"><label class="f"><span>類別</span><input name="ncat" list="ncats" value="${esc(cat)}" autocomplete="off"><datalist id="ncats">${[...new Set([...M.DEFAULT_CATS, ...cats()])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label class="f"><span>單位</span><input name="nunit" placeholder="支、顆、片" autocomplete="off"></label><label class="f"><span>警戒線</span><input name="nsafe" inputmode="decimal" placeholder="空白就不提醒" autocomplete="off"></label></div><div class="row"><button type="button" class="btn main" data-act="create-ok" data-name="${esc(name)}">建立品項</button><button type="button" class="btn" data-act="unpick">取消</button></div></div>`;
+  $('#pick').innerHTML = `<div class="new" id="newitem"><b>建立「${esc(name)}」</b><div class="grid2"><label class="f"><span>類別</span><input name="ncat" list="ncats" value="${esc(cat)}" autocomplete="off"><datalist id="ncats">${[...new Set([...M.DEFAULT_CATS, ...cats()])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label class="f"><span>警戒線</span><input name="nsafe" inputmode="decimal" placeholder="空白就不提醒" autocomplete="off"></label></div><div class="row"><button type="button" class="btn main" data-act="create-ok" data-name="${esc(name)}">建立品項</button><button type="button" class="btn" data-act="unpick">取消</button></div></div>`;
 }
 
 /* ---------- Excel ---------- */
@@ -450,7 +494,12 @@ const acts = {
   step: d => { const i = $('#rec').elements.qty, v = parseNum(i.value) || 0; const neg = $('#rec').dataset.type === 'adjust' && $('#rec').dataset.tx; i.value = neg ? M.round(v + +d.v) : Math.max($('#rec').dataset.type === 'adjust' ? 0 : 1, M.round(v + +d.v)); syncRec(); },
   pick: d => { pickId = d.id; drawPick(); const f = $('#rec'), p = D.txs.filter(x => x.itemId === d.id && x.type === 'in' && x.price != null).sort(M.sortTx)[0]; if (!f.dataset.tx) f.elements.price.value = p?.price ?? ''; if (f.dataset.type === 'adjust' && !f.dataset.tx) f.elements.qty.value = D.stock(d.id).stock; syncRec(); },
   unpick: () => { pickId = null; drawPick('', true); syncRec(); }, create: d => createInline(d.name),
-  async 'create-ok'(d) { const b = $('#newitem'), g = n => $(`[name=${n}]`, b).value.trim(), safe = parseNum(g('nsafe')); if (Number.isNaN(safe) || safe < 0) { $('[name=nsafe]', b).focus(); return toast('警戒線要填 0 以上的數字'); } const i = { id: M.uid(), code: M.nextCode(D.goods), name: d.name, cat: g('ncat') || '其他', unit: g('nunit'), safe, opening: 0, note: '' }; await put({ items: [i] }); pickId = i.id; drawPick(); syncRec(); },
+  'rt-open': () => { rTeeth = true; drawPick(); syncRec(); },
+  'rt-close': () => { rTeeth = false; rCart.clear(); drawPick('', true); syncRec(); },
+  'rt-maker': d => { rMaker = d.v; drawPick(); },
+  'rt-tooth': d => { const n = +d.n, k = rMaker + n; if ($('#rec').dataset.type === 'adjust') return acts.pick({ id: M.toothId(n, rMaker) }); rCart.set(k, (rCart.get(k) || 0) + 1); drawPick(); syncRec(); $(`[data-act="rt-tooth"][data-n="${n}"]`)?.focus(); },
+  'rt-less': d => { const v = rCart.get(d.k) - 1; v > 0 ? rCart.set(d.k, v) : rCart.delete(d.k); drawPick(); syncRec(); },
+  async 'create-ok'(d) { const b = $('#newitem'), g = n => $(`[name=${n}]`, b).value.trim(), safe = parseNum(g('nsafe')); if (Number.isNaN(safe) || safe < 0) { $('[name=nsafe]', b).focus(); return toast('警戒線要填 0 以上的數字'); } const i = { id: M.uid(), code: M.nextCode(D.goods), name: d.name, cat: g('ncat') || '其他', safe, opening: 0, note: '' }; await put({ items: [i] }); pickId = i.id; drawPick(); syncRec(); },
   'save-next': () => saveRec($('#rec'), true),
   'undo-ask': () => { const at = state.meta.snapshot.at, n = D.txs.filter(t => (t.updatedAt || 0) > at + 60000).length; show('復原上次匯入', `<p>會回到匯入前的樣子。${n ? `匯入之後又新增或修改過的 ${n} 筆紀錄也會一起消失，` : ''}復原後不能再改回來。</p><div class="row"><button class="btn danger grow" data-act="undo-import">復原</button><button class="btn grow" data-act="close">不要復原</button></div>`); },
   export: doExport, import: doImport, 'import-go': goImport, 'undo-import': undoImport,
@@ -481,7 +530,7 @@ document.addEventListener('input', e => {
   else if (t.id === 'lq') { ui.logQ = t.value; ui.logLimit = 80; $('#loglist').innerHTML = logList(); }
   else if (t.id === 'pq') fillPick(t.value);
   else if (t.name === 'imode') { imp.mode = t.value; drawImport(); }
-  else if (t.closest('#rec')) { if (t.name === 'type') { const f = $('#rec'); f.elements.qty.value = t.value === 'adjust' && pickId ? D.stock(pickId).stock : f.dataset.type === 'adjust' ? 1 : f.elements.qty.value; } syncRec(); }
+  else if (t.closest('#rec')) { if (t.name === 'type') { const f = $('#rec'); f.elements.qty.value = t.value === 'adjust' && pickId ? D.stock(pickId).stock : f.dataset.type === 'adjust' ? 1 : f.elements.qty.value; } syncRec(); if (t.name === 'type' && rTeeth && !pickId) { if (t.value === 'adjust') rCart.clear(); drawPick(); } }
 });
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target;

@@ -44,7 +44,7 @@ with sync_playwright() as p:
     g.goto(URL); wait_txt("還沒有任何牙材"); shot("01-empty"); ok(True, "空白開始")
 
     # 記一筆：順便建立品項
-    act("record"); g.fill("#pq", "Bur-FG271"); act("create"); g.fill("[name=nunit]", "支"); g.fill("[name=nsafe]", "2"); act("create-ok")
+    act("record"); g.fill("#pq", "Bur-FG271"); act("create"); ok(g.locator("#newitem [name=nunit]").count() == 0, "建立品項不用填單位"); g.fill("[name=nsafe]", "2"); act("create-ok")
     g.click("label:has(input[value=in])"); g.fill("[name=qty]", "3"); g.fill("[name=price]", "50"); g.fill("[name=vendor]", "中和"); g.fill("#rec [name=date]", "2026-12-16")
     ok("庫存 0 → 3" in g.inner_text("#after") and "NT$150" in g.inner_text("#after"), "即時顯示庫存與金額"); shot("02-record")
     g.click("#rec button.main"); wait_txt("已記：Bur-FG271 新增 3"); ok(qty("Bur-FG271") == "3", "新增後庫存 3")
@@ -91,6 +91,22 @@ with sync_playwright() as p:
     g.fill("#lq", ""); g.locator(".log button", has_text="Bur-SF41").click(); g.fill("[name=qty]", "4"); g.click("#rec button.main"); g.wait_for_timeout(200); go("stock"); ok(qty("Bur-SF41") == "4", "修改紀錄會重算庫存")
     go("stats"); g.screenshot(path=str(OUT/"11-stats.png"), full_page=True); noover("統計"); spend = g.inner_text(".figs dd >> nth=0")
     ok(spend == "NT$" + f"{150+100+100+180+870+75*16:,}", f"花費總額正確 {spend}")
+    go("stock"); act("new-item"); t = g.inner_text("#sheet"); ok("單位" not in t and "存放位置" not in t, "新增品項不用填單位、存放位置"); act("close")
+
+    # 記一筆裡也能記膠牙：一次點好幾顆、兩廠混記，雜費只算一次
+    go("stock"); g.click("#fab"); g.click("label:has(input[value=in])"); act("rt-open"); ok(g.locator("#qbox").is_hidden(), "點膠牙後不用另外填數量")
+    act("rt-tooth", "[data-n='47']"); act("rt-tooth", "[data-n='47']"); act("rt-tooth", "[data-n='47']"); act("rt-maker", "[data-v=T]"); act("rt-tooth", "[data-n='47']")
+    t = g.inner_text("#pick"); ok("O47 × 3" in t and "T47 × 1" in t, "記一筆裡兩廠混記膠牙")
+    act("rt-less", "[data-k='O47']"); ok("O47 × 2" in g.inner_text("#pick"), "記一筆裡膠牙減 1 顆")
+    g.fill("[name=price]", "80"); g.fill("[name=fee]", "30"); g.fill("#rec [name=date]", "2026-12-21")
+    t = g.inner_text("#after"); ok("膠牙 3 顆" in t and "NT$270" in t, f"膠牙預覽顆數與金額 {t}"); shot("15-rec-teeth"); noover("記一筆膠牙")
+    g.click("#rec button.main"); wait_txt("已記：膠牙新增 3 顆")
+    fees = g.evaluate("""async()=>{const s=await import('./js/store.js'),m=await import('./js/model.js');return m.live(s.state.txs).filter(t=>t.date==='2026-12-21').map(t=>t.fee??null)}""")
+    ok(sorted(fees, key=lambda v: v is None) == [30, None], f"雜費只記在第一顆 {fees}")
+    g.click("#fab"); act("rt-open"); act("rt-tooth", "[data-n='47']"); act("rt-tooth", "[data-n='47']"); act("rt-tooth", "[data-n='47']"); ok("變成負的" in g.inner_text("#after"), "記一筆消耗膠牙超用會提醒")
+    act("rt-less", "[data-k='O47']"); g.click("#rec button.main"); wait_txt("已記：膠牙消耗 2 顆")
+    g.click("#fab"); g.click("label:has(input[value=adjust])"); act("rt-open"); act("rt-tooth", "[data-n='47']"); ok("膠牙 O47" in g.inner_text("#pick") and g.locator("#qbox").is_visible(), "盤點膠牙一次選一顆"); act("close")
+    go("teeth"); ok(tn(47) == "0", "記一筆記的原廠膠牙有算進庫存"); act("tmaker", "[data-v=T]"); ok(tn(47) == "1", "記一筆記的副廠膠牙有算進庫存"); act("tmaker", "[data-v=O]")
 
     # 匯出 → 清除 → 匯入，要完全一樣
     go("settings"); shot("12-settings"); snap = lambda: g.evaluate("""async()=>{const s=await import('./js/store.js'),m=await import('./js/model.js');const i=m.live(s.state.items),t=m.live(s.state.txs),k=m.stockMap(i,t);
@@ -103,8 +119,9 @@ with sync_playwright() as p:
     go("settings"); imp(exp); after = snap(); (OUT/"a.json").write_text(before); (OUT/"b.json").write_text(after); ok(before == after, "匯出再匯入完全一致")
     # 在 Excel 裡改：複製一列、改一個數量
     wb = openpyxl.load_workbook(exp); w = wb["日常領用與消耗紀錄表"]; row = [c.value for c in w[2]]; w.append(row); w = wb["庫存總覽與耗材主檔"]
+    head = [c.value for c in w[1]]; ok("單位" not in head and "存放位置" not in head and head[7] == "安全庫存警戒線", "匯出沒有單位、存放位置欄")
     for r in w.iter_rows(min_row=2):
-        if r[2].value == "Bur-FG330": r[8].value = 1
+        if r[2].value == "Bur-FG330": r[7].value = 1
     wb.save(OUT/"edit.xlsx"); t = imp(OUT/"edit.xlsx"); ok(re.search(r"更新品項\s*1", t) and re.search(r"新紀錄\s*1", t), "Excel 改過再匯入：更新 1、新增 1"); act("undo-ask"); act("undo-import"); g.wait_for_timeout(200); ok(snap() == before, "復原上次匯入")
     # 整份取代
     with g.expect_file_chooser() as fc: g.click("#view [data-act=import]")

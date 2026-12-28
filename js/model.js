@@ -30,7 +30,7 @@ export function toothFromId(id) {
 }
 
 export function makeTooth(n, m = 'O', safe = null) {
-  return { id: toothId(n, m), kind: 'tooth', tooth: n, maker: m, code: `T-${m}${n}`, cat: '膠牙', name: `膠牙 ${m}${n}`, unit: '顆', opening: 0, safe, note: '' };
+  return { id: toothId(n, m), kind: 'tooth', tooth: n, maker: m, code: `T-${m}${n}`, cat: '膠牙', name: `膠牙 ${m}${n}`, opening: 0, safe, note: '' };
 }
 
 export const round = n => Math.round((Number(n) || 0) * 100) / 100;
