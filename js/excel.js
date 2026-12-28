@@ -9,7 +9,7 @@ const MAIN = 'FF0D6660', LINE = 'FFC5D4D0';
 /* ---------- 匯出 ---------- */
 export function buildWorkbook(ExcelJS, st) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = '牙材庫存'; wb.created = new Date();
+  wb.creator = '牙材管理'; wb.created = new Date();
   wb.calcProperties.fullCalcOnLoad = true;
   const items = live(st.items), txs = live(st.txs).slice().sort(sortTx).reverse();
   const sm = stockMap(items, txs), byId = new Map(items.map(i => [i.id, i]));

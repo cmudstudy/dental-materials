@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -188,7 +188,7 @@ function vGate() {
   const g = gate, head = (h, p) => `<h1>${h}</h1><p>${p}</p>`;
   const had = guestInfo?.txs || guestInfo?.items ? `<p class="small">這台裝置原本有 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，登入後會問你要不要搬進帳號。</p>` : '';
   return `<div class="gate"><img src="icons/icon.svg" alt="" width="88" height="88">${{
-    out: () => head('牙材庫存', '用 Google 帳號登入，手機和電腦會看到同一份庫存。') + `<p class="err"${g.msg ? '' : ' hidden'}>${esc(g.msg)}</p><button class="btn main" data-act="sign-in"${sdkUp ? '' : ' disabled'}>${sdkUp ? '用 Google 帳號登入' : '準備登入中…'}</button>${G_BTN}${had}`,
+    out: () => head('牙材管理', '用 Google 帳號登入，手機和電腦會看到同一份庫存。') + `<p class="err"${g.msg ? '' : ' hidden'}>${esc(g.msg)}</p><button class="btn main" data-act="sign-in"${sdkUp ? '' : ' disabled'}>${sdkUp ? '用 Google 帳號登入' : '準備登入中…'}</button>${G_BTN}${had}`,
     loading: () => head('登入中', '正在確認帳號…'),
     denied: () => head('這個帳號還沒開通', '請把下面這個 Gmail 加進 Firebase 的 allowedUsers 名單，再按重新整理。') + `<p><b>${esc(g.email)}</b></p><button class="btn main" data-act="reload">重新整理</button><button class="btn" data-act="sign-out-go">換一個帳號</button>${G_BTN}`,
     error: () => head('現在不能登入', esc(g.msg)) + `<button class="btn main" data-act="reload">重新整理</button>${G_BTN}`,
@@ -436,7 +436,7 @@ const loadXL = () => xl ||= new Promise((ok, no) => { const s = document.createE
 async function doExport() {
   try {
     const X = await loadXL(), buf = await buildWorkbook(X, state).xlsx.writeBuffer();
-    const name = `牙材庫存_${M.today().replaceAll('-', '')}.xlsx`, type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const name = `牙材管理_${M.today().replaceAll('-', '')}.xlsx`, type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     const file = new File([buf], name, { type });
     if (navigator.standalone && navigator.canShare?.({ files: [file] })) { // iPhone 主畫面版用分享選單存檔
       try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; throw e; }

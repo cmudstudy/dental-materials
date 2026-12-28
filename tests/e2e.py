@@ -114,7 +114,7 @@ with sync_playwright() as p:
       return JSON.stringify([i.map(x=>[n(x),k.get(x.id)]).sort((a,b)=>a[0].id<b[0].id?-1:1),t.map(n).sort((a,b)=>a.id<b.id?-1:1)])}""")
     before = snap()
     with g.expect_download() as d: g.click("#view [data-act=export]")
-    exp = OUT / "export.xlsx"; d.value.save_as(exp); ok(re.match(r"牙材庫存_\d{8}\.xlsx", d.value.suggested_filename), "匯出檔名")
+    exp = OUT / "export.xlsx"; d.value.save_as(exp); ok(re.match(r"牙材管理_\d{8}\.xlsx", d.value.suggested_filename), "匯出檔名")
     act("wipe"); act("wipe-go"); g.wait_for_timeout(200); go("stock"); ok("還沒有任何牙材" in g.inner_text("#view"), "清除全部")
     go("settings"); imp(exp); after = snap(); (OUT/"a.json").write_text(before); (OUT/"b.json").write_text(after); ok(before == after, "匯出再匯入完全一致")
     # 在 Excel 裡改：複製一列、改一個數量
