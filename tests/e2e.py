@@ -69,7 +69,7 @@ with sync_playwright() as p:
     go("teeth"); shot("06-teeth0"); act("tmode", "[data-v=in]")
     for k, c in ((36, 5), (46, 5), (16, 3), (11, 2), (21, 2)):
         for _ in range(c): g.click(f".t[data-n='{k}'] .n", force=True)
-    g.fill("#cart [name=price]", "75"); g.fill("#cart [name=vendor]", "諾保科"); act("cart-less", "[data-n='21']"); ok(g.input_value("#cart [name=price]") == "75", "點牙位不會清掉已填欄位"); shot("07-teeth-cart")
+    g.fill("#cart [name=price]", "75"); g.fill("#cart [name=vendor]", "諾保科"); act("cart-less", "[data-n='O21']"); ok(g.input_value("#cart [name=price]") == "75", "點牙位不會清掉已填欄位"); shot("07-teeth-cart")
     g.click("#cart button.main"); wait_txt("新增 16 顆"); act("tmode", "[data-v=out]")
     for k in (36, 36, 36, 36, 46, 21): g.click(f".t[data-n='{k}'] .n", force=True)
     g.click("#cart button.main"); wait_txt("消耗 6 顆"); ok([g.text_content(f".t[data-n='{k}'] .n") for k in (36, 46, 16, 11, 21)] == ["1", "4", "3", "2", "0"], "每顆牙分開計數")
