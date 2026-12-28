@@ -61,22 +61,35 @@ function fail(e, me, again) {
   console.error(e); tell();
   setTimeout(() => { if (me === turn) again(); }, 30000);
 }
+// 上傳前先看雲端那份：別台改得比較晚就以它為準，不拿舊的蓋掉（用交易，看和寫之間不會被插隊）
 async function push() {
-  if (pushing || !user || !offs.length) return;
+  if (pushing || !user || !offs.length || navigator.onLine === false) return;
   pushing = true; const me = turn; let bad = false;
   try {
-    for (let l; me === turn && (l = Store.pending().slice(0, 400)).length;) {
+    for (let l; me === turn && (l = Store.pending().slice(0, 200)).length;) {
       tell();
-      const b = fs.batch(), now = firebase.firestore.FieldValue.serverTimestamp();
-      for (const { c, id, rec } of l) {
-        const { updatedAt, ...v } = JSON.parse(JSON.stringify(rec));
-        b.set(col(c).doc(id), v.deleted ? { id, deleted: true, at: updatedAt, updatedAt: now } : { ...v, at: updatedAt, updatedAt: now });
+      const lost = await fs.runTransaction(async tx => {
+        const cur = await Promise.all(l.map(o => o.fresh ? null : tx.get(col(o.c).doc(o.id)))), now = firebase.firestore.FieldValue.serverTimestamp(), late = [];
+        l.forEach(({ c, id, rec }, i) => {
+          const d = cur[i]?.exists && cur[i].data();
+          if (d && d.at > rec.updatedAt) { const { at, updatedAt, ...v } = d; return late.push([c, { ...v, id, updatedAt: at }]); }
+          const { updatedAt, ...v } = JSON.parse(JSON.stringify(rec));
+          tx.set(col(c).doc(id), v.deleted ? { id, deleted: true, at: updatedAt, updatedAt: now } : { ...v, at: updatedAt, updatedAt: now });
+        });
+        return late;
+      });
+      if (me === turn) {
+        const lose = new Set(lost.map(([c, r]) => c + '|' + r.id));
+        await Store.uploaded(l.filter(o => !lose.has(o.k)));
+        for (const [c, r] of lost) await Store.applyRemote({ [c]: [r] });
       }
-      await b.commit(); // 沒網路時會等到連上才完成
-      if (me === turn) await Store.uploaded(l);
       err = '';
     }
-  } catch (e) { bad = true; fail(e, me, push); }
+  } catch (e) {
+    bad = true;
+    if (e?.code === 'unavailable' || navigator.onLine === false) setTimeout(() => { if (me === turn) push(); }, 3000); // 網路還沒接好，等一下再傳
+    else fail(e, me, push);
+  }
   pushing = false; tell();
   if (!bad && user && offs.length && Store.state.outbox.size) push();
 }

@@ -48,10 +48,12 @@ async function reload() {
 // recs：{ items, txs, prefs }。mark＝要上傳
 async function write(recs, mark, meta) {
   const tx = db.transaction(ALL, 'readwrite'), out = tx.objectStore('outbox'), marks = [];
+  const had = Object.fromEntries(COLS.map(c => [c, new Set(mark && recs[c]?.length ? state[c].map(x => x.id) : [])]));
   for (const c of COLS) for (const r of recs[c] || []) {
     tx.objectStore(c).put(r);
     const k = c + '|' + r.id;
-    if (mark) { const o = { k, c, id: r.id, at: r.updatedAt }; out.put(o); marks.push(o); } else out.delete(k);
+    if (mark) { const was = state.outbox.get(k); // fresh：這台剛產生、雲端不可能有的（隨機編號），上傳時不用先比對，省讀取次數
+      const o = { k, c, id: r.id, at: r.updatedAt, fresh: was ? !!was.fresh : !had[c].has(r.id) && /^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(r.id) }; out.put(o); marks.push(o); } else out.delete(k);
   }
   for (const k in meta || {}) tx.objectStore('meta').put({ k, v: meta[k] });
   await done(tx);
