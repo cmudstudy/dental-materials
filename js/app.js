@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.6.2';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -399,10 +399,11 @@ function drawPick(q, focus) {
   fillPick(q); if (focus) $('#pq').focus();
 }
 function teethPick() {
-  const adj = $('#rec')?.dataset.type === 'adjust', m = rMaker;
+  // 盤點、修改紀錄都只能選一顆（點了就換成那一顆），新的消耗、新增才能點好幾顆
+  const f = $('#rec'), adj = f?.dataset.type === 'adjust' || !!f?.dataset.tx, m = rMaker;
   const rows = [['右上', M.UPPER.slice(0, 8)], ['左上', M.UPPER.slice(8)], ['右下', M.LOWER.slice(0, 8)], ['左下', M.LOWER.slice(8)]];
   return `<div class="tpick"><div class="row" style="align-items:center;justify-content:space-between"><div class="seg" role="group" aria-label="廠別" style="flex:1;max-width:260px">${Object.entries(M.MAKERS).map(([k, n]) => `<button type="button" data-act="rt-maker" data-v="${k}" aria-pressed="${m === k}">${n} ${k}</button>`).join('')}</div><button type="button" class="link" data-act="rt-close">改找其他品項</button></div>
-<p class="small muted">${adj ? '點要盤點的牙位。' : '點牙位，點一下加 1 顆，可以點好幾顆，原廠副廠也能一起記。'}</p>
+<p class="small muted">${adj ? (f?.dataset.tx ? '點要換成的牙位。' : '點要盤點的牙位。') : '點牙位，點一下加 1 顆，可以點好幾顆，原廠副廠也能一起記。'}</p>
 <div class="tgrid">${rows.map(([q, l]) => `<span class="small muted">${q}</span>${l.map(n => { const c = adj ? 0 : rCart.get(m + n) || 0; return `<button type="button" data-act="rt-tooth" data-n="${n}" aria-label="${m}${n} ${M.toothName(n)}${adj ? '' : ' 加 1 顆'}"${c ? ' aria-pressed="true"' : ''}>${n}${c ? `<i>${c}</i>` : ''}</button>`; }).join('')}`).join('')}</div>
 ${adj ? '' : `<div class="chips">${rCart.size ? [...rCart].map(([k, v]) => `<button type="button" data-act="rt-less" data-k="${k}" aria-label="${k} 減 1 顆">${k} × ${v} <span aria-hidden="true">−</span></button>`).join('') : '<span class="muted small">還沒點牙位。</span>'}</div>`}</div>`;
 }
@@ -576,11 +577,11 @@ const acts = {
   ltype: d => { ui.logType = d.v; ui.logLimit = 80; render(); }, more: () => { ui.logLimit += 80; render(); }, period: d => { ui.period = d.v; render(); },
   step: d => { const i = $('#rec').elements.qty, v = parseNum(i.value) || 0; const neg = $('#rec').dataset.type === 'adjust' && !rAbs($('#rec')); i.value = neg ? M.round(v + +d.v) : Math.max($('#rec').dataset.type === 'adjust' ? 0 : 1, M.round(v + +d.v)); syncRec(); },
   pick: d => { pickId = d.id; drawPick(); const f = $('#rec'), p = D.txs.filter(x => x.itemId === d.id && x.type === 'in' && x.price != null).sort(M.sortTx)[0]; if (!f.dataset.tx) f.elements.price.value = p?.price ?? ''; if (f.dataset.type === 'adjust' && !f.dataset.tx) f.elements.qty.value = D.stock(d.id).stock; syncRec(); },
-  unpick: () => { pickId = null; drawPick('', true); syncRec(); }, create: d => createInline(d.name),
+  unpick: () => { const i = pickId && getItem(pickId); if ($('#rec')?.dataset.tx && M.isTooth(i)) { rTeeth = true; rMaker = M.makerOf(i); } pickId = null; drawPick('', true); syncRec(); }, create: d => createInline(d.name),
   'rt-open': () => { rTeeth = true; drawPick(); syncRec(); },
   'rt-close': () => { rTeeth = false; rCart.clear(); drawPick('', true); syncRec(); },
   'rt-maker': d => { rMaker = d.v; drawPick(); },
-  'rt-tooth': d => { const n = +d.n, k = rMaker + n; if ($('#rec').dataset.type === 'adjust') return acts.pick({ id: M.toothId(n, rMaker) }); rCart.set(k, (rCart.get(k) || 0) + 1); drawPick(); syncRec(); $(`[data-act="rt-tooth"][data-n="${n}"]`)?.focus(); },
+  'rt-tooth': d => { const n = +d.n, k = rMaker + n, f = $('#rec'); if (f.dataset.type === 'adjust' || f.dataset.tx) return acts.pick({ id: M.toothId(n, rMaker) }); rCart.set(k, (rCart.get(k) || 0) + 1); drawPick(); syncRec(); $(`[data-act="rt-tooth"][data-n="${n}"]`)?.focus(); },
   'rt-less': d => { const v = rCart.get(d.k) - 1; v > 0 ? rCart.set(d.k, v) : rCart.delete(d.k); drawPick(); syncRec(); },
   async 'create-ok'(d) { const b = $('#newitem'), g = n => $(`[name=${n}]`, b).value.trim(), safe = parseNum(g('nsafe')); if (Number.isNaN(safe) || safe < 0) { $('[name=nsafe]', b).focus(); return toast('警戒線要填 0 以上的數字'); } const c = readCat(b, 'ncat'); if (c.err) { $('[name="ncat-new"]', b).focus(); return toast(c.err); } if (c.add) await addCat(c.cat); const i = { id: M.uid(), code: M.nextCode(D.goods), name: d.name, cat: c.cat, safe, opening: 0, note: '' }; await put({ items: [i] }); pickId = i.id; drawPick(); syncRec(); },
   'save-next': () => saveRec($('#rec'), true),

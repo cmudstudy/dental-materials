@@ -148,6 +148,12 @@ with sync_playwright() as p:
     act("rt-less", "[data-k='O47']"); g.click("#rec button.main"); wait_txt("已記：膠牙消耗 2 顆")
     g.click("#fab"); g.click("label:has(input[value=adjust])"); act("rt-open"); act("rt-tooth", "[data-n='47']"); ok("膠牙 O47" in g.inner_text("#pick") and g.locator("#qbox").is_visible(), "盤點膠牙一次選一顆"); act("close")
     go("teeth"); ok(tn(47) == "0", "記一筆記的原廠膠牙有算進庫存"); act("tmaker", "[data-v=T]"); ok(tn(47) == "1", "記一筆記的副廠膠牙有算進庫存"); act("tmaker", "[data-v=O]")
+    # 修改膠牙紀錄換牙位：按「換一個」直接開牙位圖，點了就換成那一顆，數量照原本，按儲存要存得起來
+    num = lambda k: int(tn(k).replace("−", "-")); b47, b46 = num(47), num(46)
+    g.click(".t[data-n='47'] .n", force=True); g.locator(".log button", has_text="−2").first.click(); ok(g.inner_text("#qlab") == "消耗數量", "打開膠牙消耗紀錄")
+    act("unpick"); ok(g.locator("#pick .tpick").is_visible() and g.locator("#pq").count() == 0, "修改膠牙紀錄按換一個直接開牙位圖")
+    act("rt-tooth", "[data-n='46']"); ok("膠牙 O46" in g.inner_text("#pick") and g.locator("#qbox").is_visible() and g.input_value("#rec [name=qty]") == "2", "修改時點牙位直接換成那一顆、數量照原本")
+    g.click("#rec button.main"); wait_txt("已儲存"); g.wait_for_timeout(200); ok(num(47) == b47 + 2 and num(46) == b46 - 2, f"修改膠牙紀錄換牙位存得起來 {num(47)} {num(46)}")
 
     # 匯出 → 清除 → 匯入，要完全一樣
     go("settings"); shot("12-settings"); snap = lambda: g.evaluate("""async()=>{const s=await import('./js/store.js'),m=await import('./js/model.js');const i=m.live(s.state.items),t=m.live(s.state.txs),k=m.stockMap(i,t);
