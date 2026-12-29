@@ -95,6 +95,22 @@ export function nextCode(items) {
   for (const i of live(items)) { const m = /^D-(\d+)$/.exec(i.code || ''); if (m) max = Math.max(max, +m[1]); }
   return 'D-' + String(max + 1).padStart(3, '0');
 }
+// 類別清單：使用者排好的順序（存在 prefs 的 cats）在前，品項用到但清單沒有的接在最後（匯入、別台新增的不會不見）。
+// 還沒排過時用內建 6 個；「其他」一定在，沒類別的品項都放這裡；膠牙不在清單裡。
+export const OTHER = '其他', TOOTH_CAT = '膠牙';
+export function catList(saved, items = []) {
+  const out = [], add = c => { c = String(c ?? '').trim(); if (c && c !== TOOTH_CAT && !out.includes(c)) out.push(c); };
+  (Array.isArray(saved) ? saved : DEFAULT_CATS).forEach(add);
+  for (const i of live(items)) if (!isTooth(i)) add(i.cat || OTHER);
+  add(OTHER);
+  return out;
+}
+// 依類別順序排品項，同類別照編號
+export function byCat(goods, list) {
+  const at = new Map(list.map((c, k) => [c, k]));
+  return goods.slice().sort((a, b) => (at.get(a.cat || OTHER) ?? 1e9) - (at.get(b.cat || OTHER) ?? 1e9) || String(a.code).localeCompare(String(b.code), 'en', { numeric: true }));
+}
+
 export const normName = s => String(s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 
 export function uid() {

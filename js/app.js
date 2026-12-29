@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -24,7 +24,27 @@ function derive() {
   const goods = items.filter(i => !M.isTooth(i)).sort((a, b) => String(a.code).localeCompare(String(b.code), 'en', { numeric: true }));
   D = { items, txs, byId, stock, status, goods, teeth: items.filter(M.isTooth) };
 }
-const cats = () => { const own = [...new Set(D.goods.map(i => i.cat))]; return [...M.DEFAULT_CATS.filter(c => own.includes(c)), ...own.filter(c => !M.DEFAULT_CATS.includes(c))]; };
+// 類別：allCats＝設定裡排好的整份清單；cats＝有品項的那些（庫存分頁的標籤和分組用）
+const catOf = i => i.cat || M.OTHER;
+const allCats = () => M.catList(Store.pref('cats'), D.goods);
+const cats = () => { const used = new Set(D.goods.map(catOf)); return allCats().filter(c => used.has(c)); };
+const saveCats = l => Store.setPref('cats', l);
+const catSelect = (name, v) => { const l = allCats(); if (!l.includes(v)) v = M.OTHER; return `<select name="${name}" data-cat aria-label="類別">${l.map(c => `<option value="${esc(c)}"${c === v ? ' selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">＋新增類別…</option></select><input name="${name}-new" class="newcat" placeholder="新類別的名稱" maxlength="20" autocomplete="off" aria-label="新類別的名稱" hidden>`; };
+// 類別名稱檢查：空白、膠牙、跟別的類別撞名
+function catErr(v, self) {
+  if (!v) return '要填類別名稱。';
+  if (M.normName(v) === M.normName(M.TOOTH_CAT)) return '「膠牙」是固定的分頁，換個名稱。';
+  const same = allCats().find(c => c !== self && M.normName(c) === M.normName(v));
+  return same ? `已經有「${same}」了。` : '';
+}
+// 讀下拉選單；選「＋新增類別」時讀旁邊的輸入框，已經有同名的就直接用那個
+function readCat(box, name) {
+  const s = $(`[name="${name}"]`, box); if (s.value !== '__new') return { cat: s.value || M.OTHER };
+  const v = $(`[name="${name}-new"]`, box).value.trim().replace(/\s+/g, ' '), same = allCats().find(c => M.normName(c) === M.normName(v));
+  if (same) return { cat: same };
+  const err = catErr(v); return err ? { err } : { cat: v, add: true };
+}
+const addCat = c => saveCats([...allCats(), c]);
 const vendors = () => [...new Set(D.txs.filter(t => t.vendor).sort(M.sortTx).map(t => t.vendor))].slice(0, 20);
 const tooth = (n, m = ui.maker) => D.byId.get(M.toothId(n, m)) || M.makeTooth(n, m);
 const getItem = id => D.byId.get(id) || M.toothFromId(id);
@@ -52,6 +72,7 @@ function render() {
   view.innerHTML = { stock: vStock, teeth: vTeeth, log: vLog, stats: vStats, settings: vSettings }[t]();
   $('#fab').hidden = t === 'teeth' || t === 'settings';
   if (lastTab !== t) { scrollTo(0, 0); lastTab = t; }
+  if (ui.toCats && t === 'settings') { ui.toCats = false; $('#cats').scrollIntoView(); }
 }
 
 /* ---------- 庫存 ---------- */
@@ -83,14 +104,14 @@ function vStock() {
 ${tn.length || coming ? `<p class="small" style="margin-top:12px">${tn.length ? `膠牙有 ${tn.length} 個牙位要補：<a class="link" href="#teeth">${tn.slice(0, 6).map(M.toothLabel).join('、')}${tn.length > 6 ? '…' : ''}</a>　` : ''}${coming ? `<button class="link" data-act="coming">${coming} 項還沒到貨</button>` : ''}</p>` : ''}</div>
 ${need.length ? `<section><h2 style="margin-bottom:8px">要補貨</h2><ul class="panel need">${need.slice(0, 5).map(i => `<li><button class="name" style="text-align:left;font-weight:600" data-act="item" data-id="${esc(i.id)}">${esc(i.name)}</button><span class="small">剩 <b class="${D.stock(i.id).stock <= 0 ? 'neg' : ''}">${nf(D.stock(i.id).stock)}</b>，警戒線 ${nf(i.safe)}</span><button class="btn sm" data-act="record" data-type="in" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 新增">新增</button></li>`).join('')}${need.length > 5 ? `<li><button class="link" style="text-align:left" data-act="need-all">看全部 ${need.length} 項</button></li>` : ''}</ul></section>` : ''}
 <section id="all"><h2 style="margin-bottom:8px">全部品項</h2><input type="search" id="q" placeholder="找品名、品牌、規格" aria-label="搜尋品項" value="${esc(ui.q)}">
-<div class="chips scroll" style="margin-top:10px" role="group" aria-label="依類別篩選"><button data-act="cat" data-v="" aria-pressed="${!ui.cat}">全部</button>${cats().map(c => `<button data-act="cat" data-v="${esc(c)}" aria-pressed="${ui.cat === c}">${esc(c)}</button>`).join('')}</div>
+<div class="chips scroll" style="margin-top:10px" role="group" aria-label="依類別篩選"><button data-act="cat" data-v="" aria-pressed="${!ui.cat}">全部</button>${cats().map(c => `<button data-act="cat" data-v="${esc(c)}" aria-pressed="${ui.cat === c}">${esc(c)}</button>`).join('')}<button data-act="cat-edit" class="edit">編輯</button></div>
 <div id="list">${stockList()}</div></section>`;
 }
 const hit = (i, q) => !q || M.normName([i.code, i.name, i.brand, i.spec, i.note, i.cat].join(' ')).includes(M.normName(q));
 function stockList() {
-  const l = D.goods.filter(i => (!ui.cat || i.cat === ui.cat) && (!ui.st || D.status(i) === ui.st || (ui.st === 'need' && ['out', 'low'].includes(D.status(i)))) && hit(i, ui.q));
+  const l = D.goods.filter(i => (!ui.cat || catOf(i) === ui.cat) && (!ui.st || D.status(i) === ui.st || (ui.st === 'need' && ['out', 'low'].includes(D.status(i)))) && hit(i, ui.q));
   if (!l.length) return `<p class="muted" style="padding:22px 2px">${D.goods.length ? '沒有符合的品項。<button class="link" data-act="clear-f">清除篩選</button>' : '還沒有品項。'}</p>`;
-  return cats().filter(c => l.some(i => i.cat === c)).map(c => { const x = l.filter(i => i.cat === c); return `<div class="cat"><h3 style="font-size:1rem">${esc(c)}</h3><span class="small muted">${x.length} 項</span></div><ul class="panel items">${x.map(itemRow).join('')}</ul>`; }).join('');
+  return cats().filter(c => l.some(i => catOf(i) === c)).map(c => { const x = l.filter(i => catOf(i) === c); return `<div class="cat"><h3 style="font-size:1rem">${esc(c)}</h3><span class="small muted">${x.length} 項</span></div><ul class="panel items">${x.map(itemRow).join('')}</ul>`; }).join('');
 }
 function backupHint() {
   const last = state.meta.lastExport, first = Math.min(...D.txs.map(t => t.createdAt || Date.now()), Date.now());
@@ -173,11 +194,47 @@ function vSettings() {
 <section class="panel pad"><h2>Excel</h2><p class="muted small" style="margin:4px 0 12px">${acct ? '匯出一份留底，或把原本的試算表搬進來。' : '資料只存在這台裝置的瀏覽器裡。換手機、換電腦，或怕清掉瀏覽器資料時，用 Excel 帶著走。'}${last ? `上次匯出：${dayLabel(M.today(new Date(last)))}` : '還沒有匯出過。'}</p>
 <div class="row"><button class="btn main" data-act="export">匯出 Excel</button><button class="btn" data-act="import">匯入 Excel</button></div>
 ${sn ? `<p style="margin-top:12px"><button class="link" data-act="undo-ask">復原上次匯入（${dayLabel(M.today(new Date(sn.at)))}）</button></p>` : ''}</section>
+${vCats()}
 <section class="panel pad"><h2 style="margin-bottom:8px">外觀</h2><div class="seg" role="group" aria-label="外觀" style="max-width:360px">${[['', '跟系統'], ['light', '淺色'], ['dark', '深色']].map(([k, n]) => `<button data-act="theme" data-v="${k}" aria-pressed="${th === k}">${n}</button>`).join('')}</div></section>
 <section class="panel pad"><h2>裝到手機</h2><p class="muted small" style="margin-top:4px">${matchMedia('(display-mode: standalone)').matches ? '已經用 app 的方式開啟。' : 'iPhone：用 Safari 開啟，按分享，選「加入主畫面」。Android：用 Chrome 開啟，按右上選單，選「安裝應用程式」。沒有網路也能用。iPhone 的主畫面版和 Safari 是分開的，安裝後要在主畫面版再登入一次；沒登入的話，請先安裝再開始記。'}</p>${ui.install ? '<button class="btn" style="margin-top:10px" data-act="install">安裝到這台裝置</button>' : ''}</section>
 <section class="panel pad"><h2>清除資料</h2><p class="muted small" style="margin:4px 0 12px">刪掉${acct ? '帳號裡' : '這台裝置上'}的 ${D.goods.length} 個品項、${D.txs.length} 筆紀錄。</p><button class="btn danger" data-act="wipe">清除全部資料</button></section>
 <p class="muted small" style="margin-top:20px">版本 ${APP_VERSION}</p>`;
 }
+
+/* ---------- 類別 ---------- */
+function vCats() {
+  const l = allCats(), n = c => D.goods.filter(i => catOf(i) === c).length;
+  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">拖右邊的 ≡ 或按箭頭調整順序，庫存分頁、選單和 Excel 都照這個順序。改名時底下的品項會一起改。</p>
+<ul class="catlist" id="catlist">${l.map((c, k) => `<li data-c="${esc(c)}"><span class="cn"><b>${esc(c)}</b><span class="small muted">${n(c)} 項</span></span><span class="ops">
+<button class="btn sm ar" data-act="cat-move" data-c="${esc(c)}" data-d="-1" aria-label="${esc(c)} 往上"${k ? '' : ' disabled'}>↑</button><button class="btn sm ar" data-act="cat-move" data-c="${esc(c)}" data-d="1" aria-label="${esc(c)} 往下"${k < l.length - 1 ? '' : ' disabled'}>↓</button>
+${c === M.OTHER ? '<span class="small muted fx">固定</span>' : `<button class="btn sm" data-act="cat-ren" data-c="${esc(c)}">改名</button><button class="btn sm" data-act="cat-del" data-c="${esc(c)}">刪除</button>`}<span class="drag" role="presentation" title="拖拉排序">≡</span></span></li>`).join('')}</ul>
+<form id="cat-add" style="margin-top:12px"><div class="row"><input name="name" class="grow" placeholder="新類別的名稱" maxlength="20" autocomplete="off" aria-label="新類別的名稱"><button class="btn">新增</button></div><p class="err" hidden></p></form></section>`;
+}
+// 改名、刪除都可以復原：記下原本的清單和品項
+const catUndo = (l, items) => () => run(async () => { await saveCats(l); if (items.length) await put({ items }); });
+async function moveCat(from, to, list) {
+  const old = allCats(), items = D.goods.filter(i => catOf(i) === from);
+  if (items.length) await put({ items: items.map(i => ({ ...i, cat: to })) });
+  await saveCats(list); if (ui.cat === from) ui.cat = list.includes(to) ? to : '';
+  return catUndo(old, items);
+}
+let drag = null;
+document.addEventListener('pointerdown', e => {
+  const h = e.target.closest?.('#catlist .drag'); if (!h) return;
+  e.preventDefault(); const li = h.closest('li'); drag = { li, ul: li.parentNode, id: e.pointerId }; li.classList.add('dragging'); try { h.setPointerCapture(e.pointerId); } catch {}
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id || !drag.li.isConnected) return;
+  const after = [...drag.ul.children].find(r => r !== drag.li && e.clientY < r.getBoundingClientRect().top + r.offsetHeight / 2);
+  if ((after || null) !== drag.li.nextElementSibling) drag.ul.insertBefore(drag.li, after || null);
+});
+const dragEnd = e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { li, ul } = drag; drag = null; li.classList.remove('dragging'); if (!li.isConnected) return;
+  const l = [...ul.children].map(x => x.dataset.c);
+  if (l.join('\n') !== allCats().join('\n')) run(async () => { await saveCats(l); toast('已調整類別順序'); });
+};
+document.addEventListener('pointerup', dragEnd); document.addEventListener('pointercancel', dragEnd);
 
 /* ---------- 帳號 ---------- */
 // 沒填 Firebase 設定時沒有登入功能，直接當訪客。gate 有值時整頁只顯示登入畫面。
@@ -268,7 +325,7 @@ function itemForm(id) {
   const i = id ? getItem(id) : { cat: ui.cat || '', opening: '', safe: '' }, T = M.isTooth(i);
   const f = (n, l, v, x = '') => `<label class="f"><span>${l}</span><input name="${n}" value="${esc(v ?? '')}" ${x} autocomplete="off"></label>`;
   show(T ? tTitle(i) : id ? '修改品項' : '新增品項', `<form id="item-form" data-id="${esc(id || '')}" style="display:grid;gap:14px">
-${T ? '' : f('name', '品名', i.name, 'required maxlength="80"') + `<div class="f"><span>類別</span><input name="cat" list="cats" value="${esc(i.cat)}" placeholder="選一個，或自己打新的" autocomplete="off"><datalist id="cats">${[...new Set([...M.DEFAULT_CATS, ...cats()])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>`}
+${T ? '' : f('name', '品名', i.name, 'required maxlength="80"') + `<div class="f"><span>類別</span>${catSelect('cat', i.cat || M.OTHER)}</div>`}
 <div class="grid2">${f('opening', id ? '期初庫存' : '目前有幾個', i.opening, 'inputmode="decimal" placeholder="0"')}${f('safe', '警戒線', i.safe, 'inputmode="decimal" placeholder="空白就不提醒"')}${T ? '' : f('brand', '品牌', i.brand) + f('spec', '規格', i.spec)}</div>
 <p class="muted small" style="margin-top:-6px">庫存等於或低於警戒線時，會列在「要補貨」。${id ? '期初庫存是開始記錄前就有的數量，要改現在的數量請用盤點。' : ''}</p>
 <label class="f"><span>備註、保養禁忌</span><textarea name="note">${esc(i.note ?? '')}</textarea></label><p class="err" hidden></p>
@@ -286,7 +343,9 @@ async function saveItem(form) {
   if (!T) {
     const name = v('name'); if (!name) return fail(form, '要填品名。', 'name');
     if (D.goods.some(i => i.id !== id && M.normName(i.name) === M.normName(name))) return fail(form, `已經有「${name}」了，換個名稱，或直接在那個品項記新增。`, 'name');
-    Object.assign(next, { name, cat: v('cat') || '其他', brand: v('brand'), spec: v('spec') });
+    const c = readCat(form, 'cat'); if (c.err) return fail(form, c.err, 'cat-new');
+    if (c.add) await addCat(c.cat);
+    Object.assign(next, { name, cat: c.cat, brand: v('brand'), spec: v('spec') });
     if (!id) Object.assign(next, { id: M.uid(), code: M.nextCode(D.goods) });
   }
   await put({ items: [next] });
@@ -441,8 +500,8 @@ async function saveRec(form, again) {
   toast(msg, ['復原', old ? () => put({ txs: [old] }) : undoTx([t])]);
 }
 function createInline(name) {
-  const cat = /^(bur\b|bur-|fg)/i.test(name) ? '車針' : ui.cat || '其他';
-  $('#pick').innerHTML = `<div class="new" id="newitem"><b>建立「${esc(name)}」</b><div class="grid2"><label class="f"><span>類別</span><input name="ncat" list="ncats" value="${esc(cat)}" autocomplete="off"><datalist id="ncats">${[...new Set([...M.DEFAULT_CATS, ...cats()])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label class="f"><span>警戒線</span><input name="nsafe" inputmode="decimal" placeholder="空白就不提醒" autocomplete="off"></label></div><div class="row"><button type="button" class="btn main" data-act="create-ok" data-name="${esc(name)}">建立品項</button><button type="button" class="btn" data-act="unpick">取消</button></div></div>`;
+  const cat = /^(bur\b|bur-|fg)/i.test(name) && allCats().includes('車針') ? '車針' : ui.cat || M.OTHER;
+  $('#pick').innerHTML = `<div class="new" id="newitem"><b>建立「${esc(name)}」</b><div class="grid2"><div class="f"><span>類別</span>${catSelect('ncat', cat)}</div><label class="f"><span>警戒線</span><input name="nsafe" inputmode="decimal" placeholder="空白就不提醒" autocomplete="off"></label></div><div class="row"><button type="button" class="btn main" data-act="create-ok" data-name="${esc(name)}">建立品項</button><button type="button" class="btn" data-act="unpick">取消</button></div></div>`;
 }
 
 /* ---------- Excel ---------- */
@@ -499,6 +558,15 @@ const acts = {
   st: d => { ui.st = ui.st === d.v ? '' : d.v; render(); }, cat: d => { ui.cat = d.v; render(); }, 'clear-f': () => { ui.st = ui.cat = ui.q = ''; render(); },
   'need-all': () => { ui.st = 'need'; ui.cat = ui.q = ''; render(); $('#all').scrollIntoView(); },
   coming: () => { const l = D.txs.filter(t => t.type === 'in' && (t.arrived || '已到貨') !== '已到貨' && D.byId.has(t.itemId)).sort(M.sortTx); show('還沒到貨', `<ul class="panel need" style="border-color:var(--line)">${l.map(t => `<li><button class="name" style="text-align:left" data-act="edit-tx" data-id="${esc(t.id)}"><b>${esc(D.byId.get(t.itemId).name)}</b><br><span class="small muted">${dayLabel(t.date)}，${nf(t.qty)}，${esc(t.arrived)}</span></button><span></span><button class="btn sm" data-act="arrive" data-id="${esc(t.id)}">到貨了</button></li>`).join('')}</ul>`); },
+  'cat-edit': () => { ui.toCats = true; if (tab() === 'settings') render(); else location.hash = 'settings'; },
+  async 'cat-move'(d) { const l = allCats(), k = l.indexOf(d.c), j = k + +d.d; if (k < 0 || j < 0 || j >= l.length) return; [l[k], l[j]] = [l[j], l[k]]; await saveCats(l); ($(`#catlist button[data-act="cat-move"][data-d="${d.d}"][data-c="${CSS.escape(d.c)}"]:not(:disabled)`) || $(`#catlist button[data-c="${CSS.escape(d.c)}"]:not(:disabled)`))?.focus(); },
+  'cat-ren': d => show('類別改名', `<form id="cat-ren" data-c="${esc(d.c)}" style="display:grid;gap:14px"><label class="f"><span>新的名稱</span><input name="name" value="${esc(d.c)}" maxlength="20" autocomplete="off"></label><p class="muted small">「${esc(d.c)}」底下的 ${D.goods.filter(i => catOf(i) === d.c).length} 個品項會一起改。</p><p class="err" hidden></p><button class="btn main">改名</button></form>`, '[name=name]'),
+  async 'cat-del'(d) {
+    const n = D.goods.filter(i => catOf(i) === d.c).length, rest = allCats().filter(c => c !== d.c);
+    if (!n) { const u = await moveCat(d.c, M.OTHER, rest); return toast(`已刪除類別「${d.c}」`, ['復原', u]); }
+    show('刪除類別', `<p>「${esc(d.c)}」還有 ${n} 個品項，要搬到哪一類？</p><label class="f"><span>搬到</span><select id="cat-to">${rest.map(c => `<option value="${esc(c)}"${c === M.OTHER ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label><div class="row"><button class="btn danger grow" data-act="cat-del-go" data-c="${esc(d.c)}">搬過去並刪除</button><button class="btn grow" data-act="close">不刪</button></div>`);
+  },
+  async 'cat-del-go'(d) { const to = $('#cat-to').value, u = await moveCat(d.c, to, allCats().filter(c => c !== d.c)); close(); toast(`已刪除類別「${d.c}」，品項搬到「${to}」`, ['復原', u]); },
   'hide-hint': () => { sessionStorage.hint = 1; render(); },
   tmode: d => { hush(); if (ui.mode !== d.v) ui.cart.clear(); keepCart(); ui.mode = d.v; ui.sel = null; render(); },
   tooth: d => { const n = +d.n, k = ui.maker + n; if (ui.mode === 'view') return itemSheet(M.toothId(n, ui.maker)); keepCart(); ui.cart.set(k, (ui.cart.get(k) || 0) + 1); render(); $(`.t[data-n="${n}"]`)?.focus({ preventScroll: true }); },
@@ -514,13 +582,13 @@ const acts = {
   'rt-maker': d => { rMaker = d.v; drawPick(); },
   'rt-tooth': d => { const n = +d.n, k = rMaker + n; if ($('#rec').dataset.type === 'adjust') return acts.pick({ id: M.toothId(n, rMaker) }); rCart.set(k, (rCart.get(k) || 0) + 1); drawPick(); syncRec(); $(`[data-act="rt-tooth"][data-n="${n}"]`)?.focus(); },
   'rt-less': d => { const v = rCart.get(d.k) - 1; v > 0 ? rCart.set(d.k, v) : rCart.delete(d.k); drawPick(); syncRec(); },
-  async 'create-ok'(d) { const b = $('#newitem'), g = n => $(`[name=${n}]`, b).value.trim(), safe = parseNum(g('nsafe')); if (Number.isNaN(safe) || safe < 0) { $('[name=nsafe]', b).focus(); return toast('警戒線要填 0 以上的數字'); } const i = { id: M.uid(), code: M.nextCode(D.goods), name: d.name, cat: g('ncat') || '其他', safe, opening: 0, note: '' }; await put({ items: [i] }); pickId = i.id; drawPick(); syncRec(); },
+  async 'create-ok'(d) { const b = $('#newitem'), g = n => $(`[name=${n}]`, b).value.trim(), safe = parseNum(g('nsafe')); if (Number.isNaN(safe) || safe < 0) { $('[name=nsafe]', b).focus(); return toast('警戒線要填 0 以上的數字'); } const c = readCat(b, 'ncat'); if (c.err) { $('[name="ncat-new"]', b).focus(); return toast(c.err); } if (c.add) await addCat(c.cat); const i = { id: M.uid(), code: M.nextCode(D.goods), name: d.name, cat: c.cat, safe, opening: 0, note: '' }; await put({ items: [i] }); pickId = i.id; drawPick(); syncRec(); },
   'save-next': () => saveRec($('#rec'), true),
   'undo-ask': () => { const at = state.meta.snapshot.at, n = D.txs.filter(t => (t.updatedAt || 0) > at + 60000).length; show('復原上次匯入', `<p>會回到匯入前的樣子。${n ? `匯入之後又新增或修改過的 ${n} 筆紀錄也會一起消失，` : ''}復原後不能再改回來。</p><div class="row"><button class="btn danger grow" data-act="undo-import">復原</button><button class="btn grow" data-act="close">不要復原</button></div>`); },
   export: doExport, import: doImport, 'import-go': goImport, 'undo-import': undoImport,
   theme: d => { try { d.v ? localStorage.setItem('dm-theme', d.v) : localStorage.removeItem('dm-theme'); } catch {} d.v ? document.documentElement.dataset.theme = d.v : delete document.documentElement.dataset.theme; render(); },
   wipe: () => show('清除全部資料', `<p>會刪掉${acct ? '帳號裡的所有品項、膠牙和紀錄，其他登入的裝置也會一起清掉' : '這台裝置上的所有品項、膠牙和紀錄'}，刪了就救不回來。建議先匯出一份 Excel。</p><div class="row"><button class="btn grow" data-act="export">先匯出 Excel</button><button class="btn danger grow" data-act="wipe-go">全部刪除</button></div>`),
-  async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPref('toothSafe', null); await Store.setPref('toothSafeT', null); } else await Store.empty(Store.GUEST); close(); toast('已清除全部資料'); },
+  async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPref('toothSafe', null); await Store.setPref('toothSafeT', null); await Store.setPref('cats', null); } else await Store.empty(Store.GUEST); close(); toast('已清除全部資料'); },
   reload: () => location.reload(),
   'sign-in': () => { Cloud.signIn().then(m => { if (m) setGate('out', { msg: m }); }).catch(e => { console.error(e); setGate('out', { msg: '登入沒有成功，請再試一次。' }); }); },
   guest: () => { ls.set('dm-mode', 'guest'); location.reload(); }, 'to-login': () => { ls.del('dm-mode'); location.reload(); },
@@ -528,7 +596,7 @@ const acts = {
   async 'sign-out-go'() { const had = Store.isAccount(); userTurn = Infinity; acct = null; ls.del('dm-mode'); ls.del('dm-user'); await Cloud.signOut(); if (had) await Store.destroy(); location.reload(); },
   'move-ask': () => show('搬進帳號', `<p>這台裝置上有沒登入時記的 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，要搬進 ${esc(acct.email)} 嗎？</p><p class="muted small">帳號裡有同名的品項會合成一項，期初庫存以帳號裡的為準。</p><div class="row"><button class="btn main grow" data-act="move-go">搬進帳號</button><button class="btn grow" data-act="move-no">先不要</button></div>`),
   'move-no': () => { ls.set('dm-moved:' + acct.uid, guestInfo.sig); close(); },
-  async 'move-go'() { const r = M.mergeGuest(state, guestInfo.data); for (const k of ['toothSafe', 'toothSafeT']) if (Store.pref(k) == null) { const v = guestInfo.data.prefs.find(p => p.id === 'main')?.[k] ?? guestInfo.data.meta.find(x => x.k === k)?.v; if (v != null) await Store.setPref(k, v); } await put(r); ls.set('dm-moved:' + acct.uid, guestInfo.sig); show('搬好了', `<p>搬進 ${r.items.length} 個新品項、${r.txs.length} 筆紀錄。要清掉沒登入時存在這台裝置的那份嗎？帳號裡的不受影響。</p><div class="row"><button class="btn main grow" data-act="move-clear">清掉舊的那份</button><button class="btn grow" data-act="close">先留著</button></div>`); },
+  async 'move-go'() { const r = M.mergeGuest(state, guestInfo.data); for (const k of ['toothSafe', 'toothSafeT', 'cats']) if (Store.pref(k) == null) { const v = guestInfo.data.prefs.find(p => p.id === 'main')?.[k] ?? guestInfo.data.meta.find(x => x.k === k)?.v; if (v != null) await Store.setPref(k, v); } await put(r); ls.set('dm-moved:' + acct.uid, guestInfo.sig); show('搬好了', `<p>搬進 ${r.items.length} 個新品項、${r.txs.length} 筆紀錄。要清掉沒登入時存在這台裝置的那份嗎？帳號裡的不受影響。</p><div class="row"><button class="btn main grow" data-act="move-clear">清掉舊的那份</button><button class="btn grow" data-act="close">先留著</button></div>`); },
   async 'move-clear'() { await Store.empty(Store.GUEST); await peekGuest(); close(); render(); toast('已清掉舊的那份'); },
   async install() { const p = ui.install; ui.install = null; p.prompt(); await p.userChoice; render(); },
 };
@@ -545,6 +613,7 @@ document.addEventListener('input', e => {
   else if (t.id === 'lq') { ui.logQ = t.value; ui.logLimit = 80; $('#loglist').innerHTML = logList(); }
   else if (t.id === 'pq') fillPick(t.value);
   else if (t.name === 'imode') { imp.mode = t.value; drawImport(); }
+  else if (t.matches('select[data-cat]')) { const n = t.nextElementSibling; n.hidden = t.value !== '__new'; if (!n.hidden) n.focus(); }
   else if (t.closest('#cart') && t.name === 'use') $('#cart [data-sale]').hidden = t.value !== M.SALE;
   else if (t.closest('#rec')) { if (t.name === 'type') { const f = $('#rec'); f.elements.qty.value = t.value === 'adjust' && pickId ? D.stock(pickId).stock : f.dataset.type === 'adjust' ? 1 : f.elements.qty.value; } syncRec(); if (t.name === 'type' && rTeeth && !pickId) { if (t.value === 'adjust') rCart.clear(); drawPick(); } }
 });
@@ -560,6 +629,15 @@ document.addEventListener('submit', e => {
     const txs = c.map(([id, qty], k) => ({ id: M.uid(), type: ui.mode, itemId: id, date: ui.cartDate, qty, note: ui.cartNote || '', ...(buy ? { price, fee: null, vendor: ui.cartVendor || '', contact: '', arrived: ui.cartArr, paid: '已付款' } : { use: ui.cartUse || '', sale: k ? null : sale }) }));
     const n = c.reduce((a, x) => a + x[1], 0); ui.cart.clear(); ui.mode = 'view'; ui.cartNote = ''; ui.cartSale = '';
     await put({ items, txs }); scrollTo(0, 0); toast(`已記：膠牙${buy ? '新增' : '消耗'} ${n} 顆`, ['復原', undoTx(txs)]);
+  });
+  else if (f.id === 'cat-add') run(async () => {
+    const v = f.elements.name.value.trim().replace(/\s+/g, ' '), err = catErr(v); if (err) return fail(f, err, 'name');
+    await addCat(v); f.elements.name.value = ''; $('.err', f).hidden = true; toast(`已新增類別「${v}」`); $('#cat-add [name=name]')?.focus();
+  });
+  else if (f.id === 'cat-ren') run(async () => {
+    const old = f.dataset.c, v = f.elements.name.value.trim().replace(/\s+/g, ' '); if (v === old) return close();
+    const err = catErr(v, old); if (err) return fail(f, err, 'name');
+    const u = await moveCat(old, v, allCats().map(c => c === old ? v : c)); close(); toast(`已改名為「${v}」`, ['復原', u]);
   });
   else if (f.id === 'tsafe') run(async () => {
     const v = parseNum(f.elements.safe.value); if (Number.isNaN(v) || v < 0) return fail(f, '要填 0 以上的數字，不提醒就留空白。', 'safe');

@@ -205,6 +205,17 @@ dl.info{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}dl.inf
   .chips.scroll{margin:0;padding:3px 0;flex-wrap:wrap}
   .two{display:grid;grid-template-columns:1fr 1fr;gap:26px}.two>section{margin-top:26px;min-width:0}
 }
+/* 類別管理 */
+.catlist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 0;border-top:1px solid var(--line);background:var(--surface)}
+.catlist li:first-child{border-top:0}
+.catlist .cn{flex:1 1 110px;min-width:0;display:flex;align-items:baseline;gap:8px}.catlist .cn b{overflow-wrap:anywhere}
+.catlist .ops{display:flex;align-items:center;gap:6px;margin-left:auto}
+.catlist .ar{min-width:38px;padding:5px 0}
+.catlist .fx{min-width:118px;text-align:center}
+.catlist .drag{touch-action:none;cursor:grab;font-size:1.4rem;line-height:1;padding:8px 6px;color:var(--muted);user-select:none;-webkit-user-select:none}
+.catlist li.dragging{opacity:.7;outline:2px solid var(--main);outline-offset:-2px;border-radius:8px}
+.chips button.edit{color:var(--main);font-weight:600;border-style:dashed}
+.newcat{margin-top:8px}
 @media (prefers-reduced-motion:no-preference){
   dialog[open]{animation:up .18s ease-out}@keyframes up{from{transform:translateY(16px);opacity:.4}}
 }

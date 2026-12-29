@@ -108,6 +108,32 @@ with sync_playwright() as p:
     go("log"); ok("賣 NT$200" in g.inner_text("#loglist"), "紀錄列表顯示賣出金額")
     go("stock"); act("new-item"); t = g.inner_text("#sheet"); ok("單位" not in t and "存放位置" not in t, "新增品項不用填單位、存放位置"); act("close")
 
+    # 類別：設定裡統一管理，可排序、改名、刪除；品項表單用下拉選
+    chips = lambda: g.eval_on_selector_all("[aria-label=依類別篩選] [data-act=cat]", "l=>l.slice(1).map(b=>b.textContent)")
+    order = lambda: g.eval_on_selector_all("#catlist li", "l=>l.map(x=>x.dataset.c)")
+    catof = lambda name: g.evaluate("async n=>{const s=await import('./js/store.js'),m=await import('./js/model.js');return m.live(s.state.items).find(i=>i.name===n)?.cat}", name)
+    go("stock"); ok(chips() == ["車針", "牙模耗材", "設備"], f"篩選標籤只列有品項的類別 {chips()}"); act("cat-edit"); g.wait_for_timeout(200)
+    ok(g.evaluate("location.hash") == "#settings" and order() == ["車針", "牙模耗材", "充填耗材", "器械", "設備", "其他"], f"「編輯」開到設定的類別，第一次是內建 6 個 {order()}")
+    ok(g.locator("#catlist li[data-c='其他'] [data-act=cat-del]").count() == 0, "「其他」不能刪")
+    act("cat-move", "[data-c='設備'][data-d='-1']"); g.wait_for_timeout(150); ok(order()[3:5] == ["設備", "器械"], f"按箭頭往上 {order()}")
+    hb = g.locator("#catlist li[data-c='牙模耗材'] .drag").bounding_box(); tb = g.locator("#catlist li[data-c='車針']").bounding_box()
+    g.mouse.move(hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2); g.mouse.down(); g.mouse.move(hb["x"] + hb["width"] / 2, tb["y"] + 4, steps=8); g.mouse.up(); g.wait_for_timeout(250)
+    ok(order()[:2] == ["牙模耗材", "車針"], f"拖拉 ≡ 排序 {order()}"); shot("16-cats"); noover("設定類別")
+    go("stock"); ok(chips() == ["牙模耗材", "車針", "設備"], f"庫存分頁照新順序 {chips()}"); ok(g.locator("#list .cat h3").first.inner_text() == "牙模耗材", "分組也照新順序"); go("settings")
+    g.fill("#cat-add [name=name]", "車針"); g.click("#cat-add button"); ok("已經有「車針」" in g.inner_text("#cat-add .err"), "新增類別擋同名")
+    g.fill("#cat-add [name=name]", "印模材"); g.click("#cat-add button"); g.wait_for_timeout(150); ok(order()[-1] == "印模材", "新增類別加到最後")
+    act("cat-ren", "[data-c='牙模耗材']"); g.fill("#cat-ren [name=name]", "牙模"); g.click("#cat-ren button.main"); g.wait_for_timeout(200)
+    ok(order()[0] == "牙模" and catof("上顎固位彈片 (OK)") == "牙模", "改名時底下品項一起改")
+    act("cat-del", "[data-c='印模材']"); g.wait_for_timeout(150); ok("印模材" not in order(), "沒有品項的類別直接刪")
+    act("cat-del", "[data-c='牙模']"); ok(g.input_value("#cat-to") == "其他", "有品項的類別刪除時預選搬到「其他」"); act("cat-del-go"); g.wait_for_timeout(200)
+    ok("牙模" not in order() and catof("下顎固位彈片 (UK)") == "其他", "刪除類別，品項搬過去")
+    g.click("#toast button >> text=復原"); g.wait_for_timeout(300); ok(order()[0] == "牙模" and catof("下顎固位彈片 (UK)") == "牙模", f"刪除類別可以復原 {order()}")
+    go("stock"); act("new-item"); ok(g.locator("#item-form select[name=cat] option[value=__new]").count() == 1 and g.locator("#item-form [name=cat-new]").is_hidden(), "品項表單的類別是下拉選單")
+    g.fill("#item-form [name=name]", "拋光輪"); g.select_option("#item-form [name=cat]", "__new"); ok(g.locator("#item-form [name=cat-new]").is_visible(), "選「＋新增類別」才出現輸入框")
+    g.click("#item-form button.main"); ok("要填類別名稱" in g.inner_text("#item-form .err"), "新類別沒填名稱會擋")
+    g.fill("#item-form [name=cat-new]", "拋光"); g.click("#item-form button.main"); wait_txt("已新增「拋光輪」"); ok(catof("拋光輪") == "拋光", "下拉當場新增類別")
+    go("settings"); ok(order()[-1] == "拋光", "當場新增的類別加進清單"); cat_order = order(); go("stock")
+
     # 記一筆裡也能記膠牙：一次點好幾顆、兩廠混記，雜費只算一次
     go("stock"); g.click("#fab"); g.click("label:has(input[value=in])"); act("rt-open"); ok(g.locator("#qbox").is_hidden(), "點膠牙後不用另外填數量")
     act("rt-tooth", "[data-n='47']"); act("rt-tooth", "[data-n='47']"); act("rt-tooth", "[data-n='47']"); act("rt-maker", "[data-v=T]"); act("rt-tooth", "[data-n='47']")
@@ -135,6 +161,7 @@ with sync_playwright() as p:
     # 在 Excel 裡改：複製一列、改一個數量
     wb = openpyxl.load_workbook(exp); w = wb["日常領用與消耗紀錄表"]; row = [c.value for c in w[2]]; w.append(row); w = wb["庫存總覽與耗材主檔"]
     head = [c.value for c in w[1]]; ok("單位" not in head and "存放位置" not in head and head[7] == "安全庫存警戒線", "匯出沒有單位、存放位置欄")
+    xc = [r[1].value for r in w.iter_rows(min_row=2) if r[1].value]; ok(xc == sorted(xc, key=cat_order.index), f"Excel 品項表照類別順序 {xc}")
     for r in w.iter_rows(min_row=2):
         if r[2].value == "Bur-FG330": r[7].value = 1
     wb.save(OUT/"edit.xlsx"); t = imp(OUT/"edit.xlsx"); ok(re.search(r"更新品項\s*1", t) and re.search(r"新紀錄\s*1", t), "Excel 改過再匯入：更新 1、新增 1"); act("undo-ask"); act("undo-import"); g.wait_for_timeout(200); ok(snap() == before, "復原上次匯入")

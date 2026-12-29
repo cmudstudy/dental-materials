@@ -1,6 +1,6 @@
 // Excel 匯出與匯入。工作表與欄名沿用原本的「牙科工具&耗材使用與購買紀錄表」，
 // 所以匯出的檔案、原本的試算表都可以直接匯入。
-import { live, stockMap, isCount, statusOf, STATUS_LABEL, isTooth, toothName, toothId, makeTooth, toothLabel, parseToothKey, TEETH, normName, nextCode, uid, sortTx, round, txTotal, DEFAULT_CATS, ARRIVED, PAID, USES } from './model.js';
+import { live, stockMap, isCount, statusOf, STATUS_LABEL, isTooth, toothName, toothId, makeTooth, toothLabel, parseToothKey, TEETH, normName, nextCode, uid, sortTx, round, txTotal, DEFAULT_CATS, catList, byCat, ARRIVED, PAID, USES } from './model.js';
 
 export const S = { items: '庫存總覽與耗材主檔', buy: '購買與叫貨紀錄表', use: '日常領用與消耗紀錄表', adj: '盤點調整紀錄', tooth: '膠牙庫存', toothTx: '膠牙紀錄' };
 const ID = '系統ID（勿改）';
@@ -13,7 +13,8 @@ export function buildWorkbook(ExcelJS, st) {
   wb.calcProperties.fullCalcOnLoad = true;
   const items = live(st.items), txs = live(st.txs).slice().sort(sortTx).reverse();
   const sm = stockMap(items, txs), byId = new Map(items.map(i => [i.id, i]));
-  const goods = items.filter(i => !isTooth(i)).sort((a, b) => String(a.code).localeCompare(String(b.code), 'en', { numeric: true }));
+  // 品項表照使用者排的類別順序，同類別照編號
+  const goods = byCat(items.filter(i => !isTooth(i)), catList(live(st.prefs || []).find(p => p.id === 'main')?.cats, items));
   const teeth = ['O', 'T'].flatMap(m => TEETH.map(n => byId.get(toothId(n, m)) || makeTooth(n, m)));
   const pick = (type, tooth) => txs.filter(t => (!type || t.type === type) && byId.has(t.itemId) && isTooth(byId.get(t.itemId)) === tooth);
   const d = s => { const [y, m, dd] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd)); };

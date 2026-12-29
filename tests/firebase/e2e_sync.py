@@ -79,6 +79,9 @@ with sync_playwright() as p:
     go(h, 'teeth'); h.click('[data-act=tooth-safe]'); h.fill('[name=safe]', '3'); h.click('#tsafe button.main'); h.wait_for_selector('#tsafe', state='detached')
     h.click('[data-act=tmode][data-v=in]'); [h.locator(".t[data-n='36'] .n").click(force=True) for _ in range(2)]; h.click('#cart button.main')
     go(g, 'teeth'); ok(lambda: g.locator(".t[data-n='36'] .n").text_content() == '2' and '1 個牙位要補' in g.inner_text('.mid'), '膠牙和警戒線同步')
+    go(h, 'settings'); h.click("#catlist [data-act=cat-move][data-c='其他'][data-d='-1']"); h.wait_for_timeout(300); h.click("#catlist [data-act=cat-ren][data-c='設備']"); h.fill('#cat-ren [name=name]', '機器'); h.click('#cat-ren button.main'); h.wait_for_selector('#cat-ren', state='detached')
+    go(g, 'settings'); ok(lambda: g.eval_on_selector_all('#catlist li', 'l=>l.map(x=>x.dataset.c).join()') == '車針,牙模耗材,充填耗材,器械,其他,機器', '類別順序和改名同步到另一台')
+    ok(lambda: 'cats' in docs(uid, 'prefs').get('main', {}), '類別清單存在雲端的設定裡')
 
     # 4. 離線
     go(g, 'stock'); go(h, 'stock'); ok(lambda: synced(g) and synced(h), '兩台都同步完成')
