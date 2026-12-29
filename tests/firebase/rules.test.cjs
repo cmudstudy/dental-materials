@@ -60,12 +60,9 @@ test('牙材只開放 items、txs、prefs 三個資料夾', async () => {
   await assertFails(setDoc(doc(d, 'public/x'), { updatedAt: serverTimestamp() }));
 });
 
-test('讀書網站的紀錄照舊：本人能讀寫刪，別人不行', async () => {
+test('牙材專用專案：dental/ 以外的路徑（例如以前讀書網站的 users/）誰都不能讀寫', async () => {
   const d = as(B);
-  await assertSucceeds(getDoc(doc(d, 'users/ub/sites/quiz-1151')));
-  await assertSucceeds(setDoc(doc(d, 'users/ub/sites/quiz-1151'), { done: 4 }));
-  await assertSucceeds(setDoc(doc(d, 'users/ub/sites/big-1151/chunks/0'), { q: [] }));
-  await assertSucceeds(deleteDoc(doc(d, 'users/ub/sites/big-1151/chunks/0')));
-  await assertFails(getDoc(doc(as(A), 'users/ub/sites/quiz-1151')));
-  await assertFails(setDoc(doc(as(A), 'users/ub/sites/quiz-1151'), { done: 0 }));
+  await assertFails(getDoc(doc(d, 'users/ub/sites/quiz-1151')));
+  await assertFails(setDoc(doc(d, 'users/ub/sites/quiz-1151'), { done: 4, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(d, 'ub/x'), { updatedAt: serverTimestamp() }));
 });

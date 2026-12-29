@@ -19,7 +19,7 @@
 - **不登入**：只存在自己裝置的瀏覽器（IndexedDB），換裝置用 Excel 匯出匯入。
 - **用 Google 帳號登入**：先存在裝置上，再同步到擁有者的 Firebase（Firestore）。沒網路照樣能記，連上後自動上傳；兩台改到同一筆時以晚改的為準。任何 Google 帳號都能登入，每個人只看得到自己的那一份。
 
-這個 repo 沒有任何庫存資料。登入用的 Firebase 已經設好（和讀書網站共用同一個專案），規則要發布到主控台，見 [`docs/Firebase設定步驟.md`](docs/Firebase設定步驟.md)；`js/firebase-config.js` 改回 `null` 就沒有登入功能。
+這個 repo 沒有任何庫存資料。登入用的 Firebase 是牙材專用的專案（`dental-materials-manager`），規則要發布到主控台，見 [`docs/Firebase設定步驟.md`](docs/Firebase設定步驟.md)；`js/firebase-config.js` 改回 `null` 就沒有登入功能。
 
 ## 庫存怎麼算
 

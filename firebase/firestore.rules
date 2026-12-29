@@ -1,15 +1,9 @@
 rules_version = '2';
-// 這個 Firebase 專案的 Firestore 規則，讀書網站和牙材管理共用這一份。
-// 改了要整段貼到 Firebase 主控台「Firestore Database > 規則」並按發布。
+// 牙材管理專用的 Firebase 專案規則。改了要整段貼到 Firebase 主控台「Firestore Database > 規則」並按發布。
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 讀書網站（刷題、複習、認圖片）：只有本人能讀寫 users/<自己的登入編號>/ 底下
-    match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
-    }
-
-    // 牙材管理：任何 Google 帳號都能登入，但只能讀寫 dental/<自己的登入編號>/ 底下的 items、txs、prefs。
-    // 每次寫入都要帶伺服器時間 updatedAt，網站才能只讀有變動的；不能真的刪除。
+    // 任何 Google 帳號都能登入，但只能讀寫 dental/<自己的登入編號>/ 底下的 items、txs、prefs。
+    // 每次寫入都要帶伺服器時間 updatedAt；不能真的刪除。
     match /dental/{uid}/{col}/{id} {
       allow read: if request.auth != null && request.auth.uid == uid && col in ['items', 'txs', 'prefs'];
       allow create, update: if request.auth != null && request.auth.uid == uid && col in ['items', 'txs', 'prefs']
