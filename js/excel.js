@@ -1,6 +1,6 @@
 // Excel 匯出與匯入。工作表與欄名沿用原本的「牙科工具&耗材使用與購買紀錄表」，
 // 所以匯出的檔案、原本的試算表都可以直接匯入。
-import { live, stockMap, statusOf, STATUS_LABEL, isTooth, toothName, toothId, makeTooth, toothLabel, parseToothKey, TEETH, normName, nextCode, uid, sortTx, round, txTotal, DEFAULT_CATS, ARRIVED, PAID, USES } from './model.js';
+import { live, stockMap, isCount, statusOf, STATUS_LABEL, isTooth, toothName, toothId, makeTooth, toothLabel, parseToothKey, TEETH, normName, nextCode, uid, sortTx, round, txTotal, DEFAULT_CATS, ARRIVED, PAID, USES } from './model.js';
 
 export const S = { items: '庫存總覽與耗材主檔', buy: '購買與叫貨紀錄表', use: '日常領用與消耗紀錄表', adj: '盤點調整紀錄', tooth: '膠牙庫存', toothTx: '膠牙紀錄' };
 const ID = '系統ID（勿改）';
@@ -20,6 +20,8 @@ export function buildWorkbook(ExcelJS, st) {
   const num = v => (v === null || v === undefined || v === '' ? null : Number(v));
   const f = (formula, result) => ({ formula, result });
   const col = (name, c) => `'${name}'!$${c}$2:$${c}$5000`;
+  // 盤點的「調整數量」照日期順序重算，Excel 的目前庫存公式（期初＋新增－消耗＋調整）才會和網站一樣
+  const dq = t => t.type === 'adjust' ? sm.delta.get(t.id) ?? t.qty : t.qty, dd = v => v ? d(v) : null;
 
   const sheet = (name, cols, rows) => {
     const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
@@ -54,22 +56,22 @@ export function buildWorkbook(ExcelJS, st) {
   colorStatus(w1, 'I2:I1000');
 
   const buy = pick('in', false);
-  const w2 = sheet(S.buy, [['購買日期', 12, 'yyyy/mm/dd'], ['編號', 9], ['品名', 28], ['購買數量', 10], ['單價 (TWD)', 11, '#,##0.##'], ['雜費', 9, '#,##0.##'], ['總金額 (TWD)', 13, '#,##0.##'], ['購買通路', 16], ['窗口', 14], ['付款狀態', 10], ['到貨狀態', 10], ['發票 / 收據備註', 30]],
-    buy.map((t, k) => { const i = byId.get(t.itemId), r = k + 2; return [d(t.date), i.code, i.name, t.qty, num(t.price), num(t.fee), f(`D${r}*E${r}+F${r}`, txTotal(t)), t.vendor || null, t.contact || null, t.paid || null, t.arrived || '已到貨', t.note || null, t.id]; }));
+  const w2 = sheet(S.buy, [['購買日期', 12, 'yyyy/mm/dd'], ['編號', 9], ['品名', 28], ['購買數量', 10], ['單價 (TWD)', 11, '#,##0.##'], ['雜費', 9, '#,##0.##'], ['總金額 (TWD)', 13, '#,##0.##'], ['購買通路', 16], ['窗口', 14], ['付款狀態', 10], ['到貨狀態', 10], ['發票 / 收據備註', 30], ['到貨日期', 12, 'yyyy/mm/dd']],
+    buy.map((t, k) => { const i = byId.get(t.itemId), r = k + 2; return [d(t.date), i.code, i.name, t.qty, num(t.price), num(t.fee), f(`D${r}*E${r}+F${r}`, txTotal(t)), t.vendor || null, t.contact || null, t.paid || null, t.arrived || '已到貨', t.note || null, dd(t.arrivedOn), t.id]; }));
   const use = pick('out', false);
-  const w3 = sheet(S.use, [['日期', 12, 'yyyy/mm/dd'], ['編號', 9], ['品名', 28], ['消耗數量', 10], ['用途', 10], ['操作項目說明', 40]],
-    use.map(t => { const i = byId.get(t.itemId); return [d(t.date), i.code, i.name, t.qty, t.use || null, t.note || null, t.id]; }));
+  const w3 = sheet(S.use, [['日期', 12, 'yyyy/mm/dd'], ['編號', 9], ['品名', 28], ['消耗數量', 10], ['用途', 10], ['操作項目說明', 40], ['賣出金額 (TWD)', 13, '#,##0.##']],
+    use.map(t => { const i = byId.get(t.itemId); return [d(t.date), i.code, i.name, t.qty, t.use || null, t.note || null, num(t.sale), t.id]; }));
   const adj = pick('adjust', false);
-  const w4 = sheet(S.adj, [['日期', 12, 'yyyy/mm/dd'], ['編號', 9], ['品名', 28], ['調整數量', 10], ['說明', 40]],
-    adj.map(t => { const i = byId.get(t.itemId); return [d(t.date), i.code, i.name, t.qty, t.note || null, t.id]; }));
+  const w4 = sheet(S.adj, [['日期', 12, 'yyyy/mm/dd'], ['編號', 9], ['品名', 28], ['調整數量', 10], ['說明', 40], ['盤點後數量', 11]],
+    adj.map(t => { const i = byId.get(t.itemId); return [d(t.date), i.code, i.name, dq(t), t.note || null, isCount(t) ? num(t.count) : null, t.id]; }));
 
   const w5 = sheet(S.tooth, [['牙位', 7], ['名稱', 18], ['期初庫存', 10], ['目前庫存', 10], ['安全庫存警戒線', 15], ['庫存狀態', 11], ['備註', 30]],
     teeth.map((i, k) => { const r = k + 2, s = sm.get(i.id)?.stock ?? 0; const q = (t, extra = '') => `SUMIFS(${col(S.toothTx, 'D')},${col(S.toothTx, 'B')},A${r},${col(S.toothTx, 'C')},"${t}"${extra})`;
       return [toothLabel(i), toothName(i.tooth), Number(i.opening) || 0, f(`C${r}+${q('新增', `,${col(S.toothTx, 'J')},"已到貨"`)}-${q('消耗')}+${q('盤點')}`, s), num(i.safe), f(statusF(`D${r}`, `E${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, i.id]; }));
   colorStatus(w5, 'F2:F33');
   const label = { in: '新增', out: '消耗', adjust: '盤點' };
-  const w6 = sheet(S.toothTx, [['日期', 12, 'yyyy/mm/dd'], ['牙位', 7], ['類型', 8], ['數量', 8], ['單價 (TWD)', 11, '#,##0.##'], ['雜費', 9, '#,##0.##'], ['總金額 (TWD)', 13, '#,##0.##'], ['購買通路', 16], ['付款狀態', 10], ['到貨狀態', 10], ['用途', 10], ['說明', 40]],
-    pick(null, true).map((t, k) => { const r = k + 2, b = t.type === 'in'; return [d(t.date), toothLabel(byId.get(t.itemId)), label[t.type], t.qty, b ? num(t.price) : null, b ? num(t.fee) : null, b ? f(`D${r}*E${r}+F${r}`, txTotal(t)) : null, t.vendor || null, b ? t.paid || null : null, b ? t.arrived || '已到貨' : null, t.use || null, t.note || null, t.id]; }));
+  const w6 = sheet(S.toothTx, [['日期', 12, 'yyyy/mm/dd'], ['牙位', 7], ['類型', 8], ['數量', 8], ['單價 (TWD)', 11, '#,##0.##'], ['雜費', 9, '#,##0.##'], ['總金額 (TWD)', 13, '#,##0.##'], ['購買通路', 16], ['付款狀態', 10], ['到貨狀態', 10], ['用途', 10], ['說明', 40], ['賣出金額 (TWD)', 13, '#,##0.##'], ['到貨日期', 12, 'yyyy/mm/dd'], ['盤點後數量', 11]],
+    pick(null, true).map((t, k) => { const r = k + 2, b = t.type === 'in'; return [d(t.date), toothLabel(byId.get(t.itemId)), label[t.type], dq(t), b ? num(t.price) : null, b ? num(t.fee) : null, b ? f(`D${r}*E${r}+F${r}`, txTotal(t)) : null, t.vendor || null, b ? t.paid || null : null, b ? t.arrived || '已到貨' : null, t.use || null, t.note || null, t.type === 'out' ? num(t.sale) : null, b ? dd(t.arrivedOn) : null, isCount(t) ? num(t.count) : null, t.id]; }));
 
   const names = `'${S.items}'!$C$2:$C$1000`, q = a => `"${a.join(',')}"`;
   [w2, w3, w4].forEach((w, k) => list(w, 3, names, [buy, use, adj][k].length + 200));
@@ -115,7 +117,7 @@ const is = (...a) => h => a.some(x => h === norm(x));
 // 舊表的「單位」「存放位置」欄只認得、不存，免得被併進備註
 const COLS = {
   items: { id: is(ID), code: is('編號'), cat: is('類別'), name: is('品名'), brand: is('品牌'), spec: has('規格'), unit: is('單位'), opening: is('期初庫存'), safe: has('安全庫存', '警戒線'), loc: is('存放位置'), note: has('備註') },
-  tx: { id: is(ID), date: is('日期', '購買日期'), code: is('編號'), name: is('品名'), tooth: is('牙位'), kind: is('類型'), qty: has('購買數量', '消耗數量', '領用消耗數量', '調整數量', '數量'), price: has('單價'), fee: h => /雜費/.test(h), total: has('總金額'), vendor: has('購買通路'), contact: has('窗口', '業務'), paid: is('付款狀態'), arrived: is('到貨狀態'), use: has('使用用途', '用途'), note: has('操作項目說明', '發票', '說明', '備註') },
+  tx: { id: is(ID), date: is('日期', '購買日期'), code: is('編號'), name: is('品名'), tooth: is('牙位'), kind: is('類型'), qty: has('購買數量', '消耗數量', '領用消耗數量', '調整數量', '數量'), price: has('單價'), fee: h => /雜費/.test(h), total: has('總金額'), vendor: has('購買通路'), contact: has('窗口', '業務'), paid: is('付款狀態'), arrived: is('到貨狀態'), use: has('使用用途', '用途'), note: has('操作項目說明', '發票', '說明', '備註'), sale: has('賣出金額'), arrivedOn: is('到貨日期'), count: has('盤點後數量') },
   tooth: { id: is(ID), tooth: is('牙位'), label: is('名稱'), opening: is('期初庫存'), safe: has('安全庫存', '警戒線'), note: has('備註') },
 };
 const COMPUTED = has('目前庫存', '庫存狀態');
@@ -184,21 +186,23 @@ export function parseWorkbook(wb) {
       for (const r of rows) {
         const name = text(r.name), code = text(r.code), tk = tooth ? parseToothKey(text(r.tooth)) : null, tn = text(r.tooth) || null;
         if (!name && !code && tn === null) { if (toDate(r.date) || toNum(r.qty)) warn(r, '沒有寫是哪個品項，略過'); continue; }
-        const date = toDate(r.date), qty = toNum(r.qty);
+        const date = toDate(r.date), k = tooth ? { 新增: 'in', 購入: 'in', 消耗: 'out', 盤點: 'adjust' }[text(r.kind)] : type;
+        const count = k === 'adjust' ? toNum(r.count) : null, qty = toNum(r.qty) ?? (count !== null ? 0 : null);
         if (!date) { warn(r, `日期「${text(r.date) || '空白'}」看不懂，略過`); continue; }
         if (qty === null || (type !== 'adjust' && !tooth && qty <= 0)) { warn(r, `數量「${text(r.qty) || '空白'}」不對，略過`); continue; }
-        const k = tooth ? { 新增: 'in', 購入: 'in', 消耗: 'out', 盤點: 'adjust' }[text(r.kind)] : type;
         if (!k) { warn(r, `類型「${text(r.kind)}」要填新增、消耗或盤點，略過`); continue; }
         if (tooth && !tk) { warn(r, `沒有牙位 ${text(r.tooth)}，牙位要寫成 O11 或 T11，略過`); continue; }
         if (tooth && k !== 'adjust' && qty <= 0) { warn(r, `數量「${qty}」不對，略過`); continue; }
         const t = { id: cleanId(r.id), type: k, date, qty, note: withExtra(r.note, r._extra), _name: name, _code: code, _tooth: tk ? tk.m + tk.n : null };
+        if (count !== null) { if (count < 0) { warn(r, `盤點後數量「${count}」不能是負的，略過`); continue; } t.count = count; }
         if (k === 'in') {
           t.price = toNum(r.price); t.fee = toNum(r.fee); t.vendor = text(r.vendor); t.contact = text(r.contact);
           t.paid = text(r.paid) || '已付款'; t.arrived = text(r.arrived) || '已到貨';
           const total = toNum(r.total);
           if (t.price === null && total) t.price = round((total - (t.fee || 0)) / qty);
+          const on = toDate(r.arrivedOn); if (on && t.arrived === '已到貨') t.arrivedOn = on;
         }
-        if (k === 'out') t.use = text(r.use);
+        if (k === 'out') { t.use = text(r.use); const sale = toNum(r.sale); if (sale !== null) t.sale = sale; }
         out.txs.push(t);
       }
     }
@@ -220,7 +224,8 @@ export function parseWorkbook(wb) {
 /* ---------- 比對：算出要寫入什麼，先給使用者看過再寫 ---------- */
 const same = (a, b, keys) => keys.every(k => (a[k] ?? '') === (b[k] ?? ''));
 const IK = ['code', 'cat', 'name', 'brand', 'spec', 'opening', 'safe', 'note'];
-const TK = ['itemId', 'type', 'date', 'qty', 'price', 'fee', 'vendor', 'contact', 'paid', 'arrived', 'use', 'note'];
+const TK = ['itemId', 'type', 'date', 'qty', 'price', 'fee', 'vendor', 'contact', 'paid', 'arrived', 'use', 'note', 'sale', 'arrivedOn', 'count'];
+const TKC = TK.filter(k => k !== 'qty'); // 盤點有實際數到時，差幾個是算出來的，不拿來比
 
 export function planImport(st, parsed, mode = 'merge') {
   const plan = { mode, items: [], txs: [], newItems: 0, updItems: 0, newTxs: 0, updTxs: 0, dup: 0, created: [], warnings: [...parsed.warnings], removed: 0 };
@@ -277,7 +282,7 @@ export function planImport(st, parsed, mode = 'merge') {
     keep.add(t.id);
     const old = oldTxs.get(t.id);
     if (old && !replace) {
-      if (r._noId || (!old.deleted && same(old, t, TK))) { plan.dup++; continue; }
+      if (r._noId || (!old.deleted && same(old, t, isCount(t) ? TKC : TK))) { plan.dup++; continue; }
       const next = { ...old, ...t }; delete next.deleted;
       plan.txs.push(next); plan.updTxs++;
     } else { plan.txs.push(old ? { createdAt: old.createdAt, ...t } : t); plan.newTxs++; }

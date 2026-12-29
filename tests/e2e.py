@@ -55,6 +55,9 @@ with sync_playwright() as p:
     g.click("#rec button.main"); wait_txt("已記：Bur-FG271 新增 3"); ok(qty("Bur-FG271") == "3", "新增後庫存 3")
     act("use1"); wait_txt("剩 2"); ok(qty("Bur-FG271") == "2", "用 1 後庫存 2"); g.click("#toast button >> text=復原"); g.wait_for_timeout(150); ok(qty("Bur-FG271") == "3", "復原後 3")
     g.locator(".items .name").first.click(); act("record", "[data-type=adjust]"); g.fill("[name=qty]", "1"); ok("3 → 1" in g.inner_text("#after"), "盤點預覽"); g.click("#rec button.main"); g.wait_for_timeout(200); ok(qty("Bur-FG271") == "1", "盤點後 1")
+    # 盤點之後補記更早日期的紀錄：照日期算，不改變現在的庫存
+    g.click("#fab"); g.click("#pick [data-act=pick]"); g.fill("#rec [name=date]", "2026-12-16"); ok("這天之後有盤點" in g.inner_text("#after"), "補記到盤點之前會提示"); g.click("#rec button.main"); g.wait_for_timeout(200); ok(qty("Bur-FG271") == "1", "盤點前補記的消耗不改變現在的庫存")
+    go("log"); g.locator(".log button", has_text="盤點數到").first.click(); ok(g.inner_text("#qlab") == "實際數到" and g.input_value("#rec [name=qty]") == "1", "打開盤點顯示實際數到"); act("close"); go("stock")
     g.click("#fab"); g.click("#pick [data-act=pick]"); g.fill("[name=qty]", "5"); ok("變成負的" in g.inner_text("#after"), "超用會提醒"); g.fill("[name=qty]", "abc"); g.click("#rec button.main"); ok("大於 0" in g.inner_text("#rec .err"), "擋下亂填的數量"); act("close")
 
     # 匯入原表
@@ -77,7 +80,10 @@ with sync_playwright() as p:
     g.fill("#cart [name=price]", "75"); g.fill("#cart [name=vendor]", "諾保科"); act("cart-less", "[data-n='O21']"); ok(g.input_value("#cart [name=price]") == "75", "點牙位不會清掉已填欄位"); shot("07-teeth-cart")
     g.click("#cart button.main"); wait_txt("新增 16 顆"); act("tmode", "[data-v=out]")
     for k in (36, 36, 36, 36, 46, 21): g.click(f".t[data-n='{k}'] .n", force=True)
-    g.click("#cart button.main"); wait_txt("消耗 6 顆"); ok([g.text_content(f".t[data-n='{k}'] .n") for k in (36, 46, 16, 11, 21)] == ["1", "4", "3", "2", "0"], "每顆牙分開計數")
+    ok(g.locator("#cart [name=sale]").is_hidden(), "膠牙沒選賣出不顯示金額"); g.select_option("#cart [name=use]", "賣出"); ok(g.locator("#cart [name=sale]").is_visible(), "膠牙選賣出才出現金額"); g.fill("#cart [name=sale]", "300")
+    g.click("#cart button.main"); wait_txt("消耗 6 顆")
+    sales = g.evaluate("async()=>{const s=await import('./js/store.js'),m=await import('./js/model.js');return m.live(s.state.txs).filter(t=>t.sale!=null).map(t=>t.sale)}")
+    ok(sales == [300], f"膠牙一起賣出，金額只記在第一顆 {sales}"); ok([g.text_content(f".t[data-n='{k}'] .n") for k in (36, 46, 16, 11, 21)] == ["1", "4", "3", "2", "0"], "每顆牙分開計數")
     act("tooth-safe"); g.fill("[name=safe]", "2"); g.click("#tsafe button.main"); g.wait_for_timeout(400); shot("08-teeth"); ok("3 個牙位要補" in g.inner_text(".mid"), "膠牙警戒線"); g.evaluate("scrollTo(0,0)"); shot("08-teeth"); noover("膠牙")
     g.screenshot(path=str(OUT/"08b-teeth-full.png"), full_page=True)
     g.click(".t[data-n='36'] .n", force=True); shot("09-tooth"); ok("左下第一大臼齒" in g.inner_text("#sheet"), "牙位名稱"); act("close")
@@ -96,6 +102,10 @@ with sync_playwright() as p:
     g.fill("#lq", ""); g.locator(".log button", has_text="Bur-SF41").click(); g.fill("[name=qty]", "4"); g.click("#rec button.main"); g.wait_for_timeout(200); go("stock"); ok(qty("Bur-SF41") == "4", "修改紀錄會重算庫存")
     go("stats"); g.screenshot(path=str(OUT/"11-stats.png"), full_page=True); noover("統計"); spend = g.inner_text(".figs dd >> nth=0")
     ok(spend == "NT$" + f"{150+100+100+180+870+75*16:,}", f"花費總額正確 {spend}")
+    t = g.inner_text(".figs"); ok("賣出收入" in t and "NT$300" in t and "NT$" + f"{150+100+100+180+870+75*16-300:,}" in t, "統計有賣出收入和淨花費")
+    go("stock"); g.click("#fab"); g.fill("#pq", "Bur-FG330"); g.locator("#pick [data-act=pick]").first.click(); ok(g.locator("#rec [data-sale]").is_hidden(), "沒選賣出不顯示賣出金額")
+    g.click("#rec label:has(input[value=賣出])"); g.fill("#rec [name=sale]", "200"); g.click("#rec button.main"); wait_txt("已記：Bur-FG330 消耗 1")
+    go("log"); ok("賣 NT$200" in g.inner_text("#loglist"), "紀錄列表顯示賣出金額")
     go("stock"); act("new-item"); t = g.inner_text("#sheet"); ok("單位" not in t and "存放位置" not in t, "新增品項不用填單位、存放位置"); act("close")
 
     # 記一筆裡也能記膠牙：一次點好幾顆、兩廠混記，雜費只算一次
@@ -115,7 +125,7 @@ with sync_playwright() as p:
 
     # 匯出 → 清除 → 匯入，要完全一樣
     go("settings"); shot("12-settings"); snap = lambda: g.evaluate("""async()=>{const s=await import('./js/store.js'),m=await import('./js/model.js');const i=m.live(s.state.items),t=m.live(s.state.txs),k=m.stockMap(i,t);
-      const n=o=>Object.fromEntries(Object.entries(o).filter(([k,v])=>v!==''&&v!=null&&!['createdAt','updatedAt','deleted'].includes(k)).sort());
+      const n=o=>Object.fromEntries(Object.entries(o.count!=null?{...o,qty:null}:o).filter(([k,v])=>v!==''&&v!=null&&!['createdAt','updatedAt','deleted'].includes(k)).sort());
       return JSON.stringify([i.map(x=>[n(x),k.get(x.id)]).sort((a,b)=>a[0].id<b[0].id?-1:1),t.map(n).sort((a,b)=>a.id<b.id?-1:1)])}""")
     before = snap()
     with g.expect_download() as d: g.click("#view [data-act=export]")
@@ -142,5 +152,12 @@ with sync_playwright() as p:
     for t in ("stock", "teeth", "stats"): go(t); shot("20-desk-" + t); noover("桌機 " + t)
     g.set_viewport_size({"width": 340, "height": 700})
     for t in ("stock", "teeth", "log", "stats", "settings"): go(t); noover("小手機 " + t)
+    # 庫存照日期算：盤點重設、同一天照記下的先後、盤點前訂盤點後到貨的照樣加進去、舊版盤點照舊加減
+    r = g.evaluate("""async()=>{const m=await import('./js/model.js'),it={id:'z',opening:5};
+      const t=[{id:'1',itemId:'z',type:'adjust',date:'2026-12-20',count:10,qty:0,createdAt:5},{id:'2',itemId:'z',type:'out',date:'2026-12-10',qty:2,createdAt:6},
+      {id:'3',itemId:'z',type:'in',date:'2026-12-01',qty:4,arrived:'已到貨',arrivedOn:'2026-12-22',createdAt:7},{id:'4',itemId:'z',type:'out',date:'2026-12-20',qty:1,createdAt:4},
+      {id:'5',itemId:'z',type:'out',date:'2026-12-20',qty:1,createdAt:8},{id:'6',itemId:'z',type:'adjust',date:'2026-11-01',qty:3,createdAt:9}];
+      const s=m.stockMap([it],t);return [s.get('z').stock,s.delta.get('1'),s.delta.get('6')]}""")
+    ok(r == [13, 5, 3], f"庫存照日期算 {r}")
     ok(not errs, "沒有程式錯誤 " + "; ".join(errs[:3])); b.close()
 print(f"\n全部通過，共 {n} 項")
