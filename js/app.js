@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -81,11 +81,21 @@ function render() {
   if (lastTab !== t) { scrollTo(0, 0); lastTab = t; }
   if (ui.toCats && t === 'settings') { ui.toCats = false; $('#cats').scrollIntoView(); }
   if ($('#cart')) syncCart();
+  kb();
 }
 // 同步進來的更新（別台改的、剛連上雲端）：正在打字或拖拉就先不重畫，免得游標跳掉、打到一半的字不見，離開欄位再補畫
 const typing = () => !!drag || !!document.activeElement?.matches?.('#view :is(input, select, textarea)');
 function softRender() { if (gate) return; if (typing()) { stale = true; return; } keepCart(); render(); }
-document.addEventListener('focusout', () => setTimeout(() => stale && softRender()));
+// 手機打字時讓位（樣式在 app.css 的 .kb）：分頁列收起來、儲存鍵回到表單最後面，鍵盤彈出來才不會蓋住正在填的欄位。
+// 離開欄位晚一點才恢復，按「儲存」時按鍵才不會在手指底下跑掉；鍵盤收起來（畫面變回原本高度）也恢復。
+// 只看會叫出鍵盤的文字欄位，選日期和下拉選單不算；沒有觸控的電腦也不用。
+const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
+const inText = () => touch && !!document.activeElement?.matches?.('input:not([type=radio]):not([type=checkbox]):not([type=file]):not([type=date]), textarea');
+const kb = () => { if (!inText()) document.body.classList.remove('kb'); }; // 已經不在打字就恢復
+document.addEventListener('focusin', () => { if (inText()) document.body.classList.add('kb'); });
+document.addEventListener('focusout', () => setTimeout(() => { kb(); if (stale) softRender(); }, 300));
+let tall = window.visualViewport?.height || 0;
+window.visualViewport?.addEventListener('resize', () => { const h = visualViewport.height; tall = Math.max(tall, h); document.body.classList.toggle('kb', inText() && h < tall - 80); });
 
 /* ---------- 庫存 ---------- */
 const badge = s => `<span class="st ${s}">${M.STATUS_LABEL[s]}</span>`;
@@ -152,12 +162,13 @@ const cartChips = (cart, act, key) => [...cart].map(([k, v]) => `<button type="b
 function cartForm() {
   const buy = ui.mode === 'in', n = sumOf(ui.cart), c = ui.cf, day = c.date ?? M.today(), arr = c.arrived ?? '已到貨', ms = makersOf(ui.cart, ui.maker);
   const v = (k, d = '') => `value="${esc(c[k] ?? d)}"${c[k] == null ? ' data-auto="1"' : ''}`, opt = (a, s) => a.map(o => `<option${o === s ? ' selected' : ''}>${o}</option>`).join('');
+  const date = `<label class="f"><span>日期</span><input type="date" name="date" required ${v('date', day)}></label>`;
   return `<form id="cart" class="panel pad cart"><div class="chips">${ui.cart.size ? cartChips(ui.cart, 'cart-less', 'n') : `<span class="muted">先在圖上點要記${buy ? '新增' : '消耗'}的牙位。</span>`}</div>
-<div class="grid2"><label class="f"><span>日期</span><input type="date" name="date" required ${v('date', day)}></label>${buy
-    ? `<label class="f"><span>到貨</span><select name="arrived">${opt(M.ARRIVED, arr)}</select></label><label class="f" data-arr${arr === '已到貨' ? '' : ' hidden'}><span>到貨日</span><input type="date" name="arrivedOn" ${v('arrivedOn', day)}></label><label class="f"><span>付款</span><select name="paid">${opt(M.PAID, c.paid ?? '已付款')}</select></label>${ms.map(m => `<label class="f"><span>${ms.length > 1 ? `${M.MAKERS[m]} ${m} 單價` : '單價'}</span><input name="price${m}" inputmode="decimal" ${v('price' + m, lastToothPrice(m))} placeholder="可不填" autocomplete="off"></label>`).join('')}<label class="f"><span>雜費（整筆）</span><input name="fee" inputmode="decimal" ${v('fee')} placeholder="0" autocomplete="off"></label><label class="f"><span>購買通路</span><input name="vendor" list="vendors" ${v('vendor')} autocomplete="off"></label>`
-    : `<label class="f"><span>用途</span><select name="use"><option value="">不填</option>${opt(M.USES, c.use)}</select></label><label class="f" data-sale${c.use === M.SALE ? '' : ' hidden'}><span>賣出金額（整筆，可不填）</span><input name="sale" inputmode="decimal" ${v('sale')} autocomplete="off"></label>`}</div>
+<div class="grid2">${buy
+    ? `${ms.map(m => `<label class="f"><span>${ms.length > 1 ? `${M.MAKERS[m]} ${m} 單價` : '單價'}</span><input name="price${m}" inputmode="decimal" ${v('price' + m, lastToothPrice(m))} placeholder="可不填" autocomplete="off"></label>`).join('')}<label class="f"><span>雜費（整筆）</span><input name="fee" inputmode="decimal" ${v('fee')} placeholder="0" autocomplete="off"></label><label class="f"><span>購買通路</span><input name="vendor" list="vendors" ${v('vendor')} autocomplete="off"></label>${date}<label class="f"><span>到貨</span><select name="arrived">${opt(M.ARRIVED, arr)}</select></label><label class="f" data-arr${arr === '已到貨' ? '' : ' hidden'}><span>到貨日</span><input type="date" name="arrivedOn" ${v('arrivedOn', day)}></label><label class="f"><span>付款</span><select name="paid">${opt(M.PAID, c.paid ?? '已付款')}</select></label>`
+    : `${date}<label class="f"><span>用途</span><select name="use"><option value="">不填</option>${opt(M.USES, c.use)}</select></label><label class="f" data-sale${c.use === M.SALE ? '' : ' hidden'}><span>賣出金額（整筆，可不填）</span><input name="sale" inputmode="decimal" ${v('sale')} autocomplete="off"></label>`}</div>
 <label class="f"><span>說明（可不填）</span><input name="note" ${v('note')} autocomplete="off"></label>${vendorList()}
-<div class="savebar"><p class="err" hidden></p><div class="after" id="cnote" hidden></div><div class="row"><button type="button" class="btn" data-act="cart-clear">取消</button><button class="btn main grow" ${n ? '' : 'disabled'}>${n ? `儲存 ${n} 顆` : '先點牙位'}</button></div></div></form>`;
+<div class="savebar"><p class="err" hidden></p><div class="after" id="cnote" hidden></div><div class="row"><button type="button" class="btn" data-act="cart-clear">取消</button><button type="button" class="btn more" data-act="cart-more">${buy ? '填單價、日期' : '填用途、日期'}</button><button class="btn main grow" ${n ? '' : 'disabled'}>${n ? `儲存 ${n} 顆` : '先點牙位'}</button></div></div></form>`;
 }
 const vendorList = () => `<datalist id="vendors">${vendors().map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
 // 每點一顆就會重畫表單，先把填到一半的記著。自動帶的（今天、上次單價）沒動過就不記，隔天再記才不會停在舊日期
@@ -321,11 +332,11 @@ function show(title, body, focus) {
   sheet.innerHTML = `<div class="sh"><h2 id="sheet-t">${esc(title)}</h2><button type="button" class="x" data-act="close">關閉</button></div><div class="sb">${body}</div>`;
   sheet.setAttribute('aria-labelledby', 'sheet-t');
   if (!sheet.open) sheet.showModal();
-  sheet.scrollTop = 0;
+  sheet.scrollTop = 0; kb();
   if (focus) $(focus, sheet)?.focus();
 }
 const close = () => sheet.open && sheet.close();
-sheet.addEventListener('close', () => { if (!sheet.open) { dock(); sheet.innerHTML = ''; } });
+sheet.addEventListener('close', () => { if (!sheet.open) { dock(); sheet.innerHTML = ''; kb(); } });
 let toastT;
 function toast(msg, ...acts) {
   const el = toastEl; clearTimeout(toastT); dock();
@@ -654,6 +665,7 @@ const acts = {
   async 'cat-del-go'(d) { const to = $('#cat-to').value, u = await moveCat(d.c, to, allCats().filter(c => c !== d.c)); close(); toast(`已刪除類別「${d.c}」，品項搬到「${to}」`, ['復原', u]); },
   'hide-hint': () => { sessionStorage.hint = 1; render(); },
   tmode: d => { hush(); keepCart(); ui.mode = d.v; if (d.v !== 'view') ui.last = d.v; ui.sel = null; render(); }, 'cart-clear': () => { clearCart(); render(); },
+  'cart-more': () => { const c = $('#cart'), p = $('[name^=price]', c); c.scrollIntoView({ block: 'start' }); if (p) { p.focus(); p.select(); } }, // 欄位在牙位圖下面，直接帶過去
   tooth: d => { const n = +d.n, k = ui.maker + n; if (ui.mode === 'view') return itemSheet(M.toothId(n, ui.maker)); keepCart(); ui.cart.set(k, (ui.cart.get(k) || 0) + 1); render(); $(`.t[data-n="${n}"]`)?.focus({ preventScroll: true }); },
   tmaker: d => { hush(); keepCart(); ui.maker = d.v; ui.sel = null; render(); },
   'cart-less': d => { const k = d.n, v = ui.cart.get(k) - 1; keepCart(); v > 0 ? ui.cart.set(k, v) : ui.cart.delete(k); render(); },

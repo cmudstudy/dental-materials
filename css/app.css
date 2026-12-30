@@ -177,7 +177,7 @@ details summary{cursor:pointer;font-weight:600;color:var(--main);padding:8px 0}
 .foot{position:sticky;bottom:0;z-index:2;display:grid;gap:10px;background:var(--surface);padding:10px 0 calc(env(safe-area-inset-bottom) + 14px);margin-bottom:calc(-1*(env(safe-area-inset-bottom) + 20px))}
 dialog #toast{bottom:calc(env(safe-area-inset-bottom) + 20px)}.foot #toast{position:absolute;bottom:100%;max-width:100%;margin-bottom:8px}
 .ck{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}.ck input{width:22px;height:22px;margin:0;accent-color:var(--main);flex:none}
-dialog{border:0;padding:0;background:var(--surface);color:var(--ink);width:100%;max-width:560px;margin:auto auto 0;border-radius:18px 18px 0 0;max-height:92dvh;overflow:auto;overscroll-behavior:contain}
+dialog{border:0;padding:0;background:var(--surface);color:var(--ink);width:100%;max-width:560px;margin:auto auto 0;border-radius:18px 18px 0 0;max-height:92dvh;overflow:auto;scroll-padding:74px 0 20px;overscroll-behavior:contain}
 dialog::backdrop{background:rgba(6,25,23,.5)}
 .sh{position:sticky;top:0;background:var(--surface);display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px 10px;z-index:2}
 .sh h2{font-size:1.25rem;font-weight:800}
@@ -210,8 +210,15 @@ dl.info{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}dl.inf
 @media (max-width:819px){ /* 儲存列固定在分頁列上面，不用往下捲 */
   .savebar{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 57px);z-index:4;padding:10px 16px;background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -8px 16px -12px rgba(8,50,46,.5)}
   .cart{margin-bottom:80px}
+  .savebar .btn{padding:8px 12px;white-space:nowrap}
+  .kb #tabs,.kb #fab{display:none}
+}
+@media (max-width:819px),(pointer:coarse){ /* 手機打字時（body.kb）：儲存鍵不固定，才不會蓋住正在填的欄位 */
+  .kb .foot{position:relative}
+  .kb .savebar{position:static;padding:0;border:0;box-shadow:none;background:none}
 }
 @media (min-width:820px){
+  .savebar .more{display:none}
   #tabs{inset:0 auto 0 0;width:104px;grid-template-columns:1fr;align-content:start;gap:6px;border-top:0;border-right:1px solid var(--line);padding:22px 8px}
   #tabs a{border-radius:10px;padding:10px 0}#tabs a[aria-current]{background:var(--main-soft)}
   #view{margin-left:104px;max-width:none;padding:30px clamp(24px,4vw,56px) 110px}

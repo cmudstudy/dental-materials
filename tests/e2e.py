@@ -42,7 +42,7 @@ with sync_playwright() as p:
     g.on("pageerror", lambda e: errs.append(str(e))); g.on("console", lambda m: m.type == "error" and errs.append(m.text))
     g.set_default_timeout(6000)
     shot = lambda k: g.screenshot(path=str(OUT / f"{k}.png"))
-    go = lambda t: (g.click(f"#tabs a[href='#{t}']"), g.wait_for_timeout(120))
+    go = lambda t: (g.evaluate("document.activeElement?.blur?.()"), g.click(f"#tabs a[href='#{t}']"), g.wait_for_timeout(120))  # 打字時分頁列會收起來，先離開欄位
     act = lambda a, x="": g.click(f"[data-act='{a}']{x}")
     qty = lambda name: g.locator(".items li", has_text=name).locator(".qty b").inner_text()
     wait_txt = lambda t: g.wait_for_selector(f"text={t}")
@@ -231,7 +231,7 @@ with sync_playwright() as p:
     calm(); act("use1", "[data-id='3']"); ok("變成負的" in g.inner_text("#after") and "已經沒有了" in seen(), "庫存 0 按用 1 會先開表單提醒"); g.click("#rec button.main"); g.wait_for_timeout(200); ok("帳面負數" in g.locator(".items li", has_text="咬合器").inner_text(), "負數標成帳面負數"); shot("32-neg"); calm()
 
     # 先填單價再選品項不會被清掉；看全部要補的有標示也能取消
-    g.click("#fab"); g.click("label:has(input[value=in])"); g.fill("#rec [name=price]", "88"); g.click("#pick [data-act=pick] >> text=Bur-A"); ok(g.input_value("#rec [name=price]") == "88", "先填的單價不會被清掉"); ok(inview("#rec button.main"), "記一筆不用捲就看得到儲存"); act("close")
+    g.click("#fab"); g.click("label:has(input[value=in])"); g.fill("#rec [name=price]", "88"); g.click("#pick [data-act=pick] >> text=Bur-A"); ok(g.input_value("#rec [name=price]") == "88", "先填的單價不會被清掉"); g.wait_for_timeout(450); ok(inview("#rec button.main"), "記一筆不用捲就看得到儲存"); act("close")
     g.evaluate(PUT, {"items": [item(str(k), f"要補{k}", safe=2, opening=1) for k in range(10, 16)]}); g.wait_for_timeout(150); act("need-all"); ok("只看要補的" in g.inner_text("#list") and "咬合器" in g.inner_text("#list") and g.locator(".items li").count() == 9, "只看要補的有標示"); shot("33-need")
     g.click(".only button"); ok(g.locator(".items li").count() == 9 or g.locator(".only").count() == 0, "按看全部就取消"); ok(g.locator(".only").count() == 0, "標示跟著消失")
 
@@ -248,7 +248,22 @@ with sync_playwright() as p:
     act("tmode", "[data-v=view]"); ok("剛剛點的 3 顆還沒存" in g.inner_text("#view"), "切到看庫存會提醒還沒存"); g.click("text=繼續記"); g.click("#cart button.main"); wait_txt("新增 3 顆")
     act("tmode", "[data-v=in]"); tap(11); now = g.evaluate("import('./js/model.js').then(m=>m.today())"); ok((g.input_value("#cart [name=date]"), g.input_value("#cart [name=arrived]"), g.input_value("#cart [name=priceO]"), g.input_value("#cart [name=fee]")) == (now, "已到貨", "75", ""), "存完下一次回到今天、已到貨，單價帶上次的"); calm(); act("cart-clear"); ok(g.locator("#cart").count() == 0, "取消會清掉")
 
+    # 手機打字：欄位找得到、點得到、打得進去；鍵盤彈出來（畫面變矮）也不會被儲存列或分頁列蓋住
+    fresh(); g.evaluate(PUT, {"items": [item("1", "Bur-A", opening=3, safe=2)]}); g.wait_for_timeout(150); go("teeth"); act("tmode", "[data-v=in]"); g.wait_for_timeout(100); tap(36); foc = lambda: g.evaluate("document.activeElement.id||document.activeElement.name||''")
+    ok(inview("[data-act=cart-more]") and "填單價" in g.inner_text("[data-act=cart-more]"), "點完牙位就看得到「填單價、日期」"); shot("40-more"); g.tap("[data-act=cart-more]"); g.wait_for_timeout(200); ok(foc() == "priceO" and inview("#cart [name=priceO]"), "按下去直接到單價欄"); shot("41-price")
+    def kbd(on): g.set_viewport_size({"width": 390, "height": 364 if on else 664}); g.wait_for_timeout(150)
+    def typein(sel, v):
+        g.tap(sel); kbd(True); g.evaluate("s=>document.querySelector(s).scrollIntoView({block:'nearest'})", sel); g.wait_for_timeout(80); ok(inview(sel), f"鍵盤開著時看得到正在填的欄位 {sel}")
+        g.keyboard.type(v); ok(g.input_value(sel) == v, f"打得進去 {sel} {g.input_value(sel)}")
+        if sel.endswith("[name=priceO]"): shot("42-kb")
+        kbd(False); ok(g.locator("#tabs").is_visible() or g.evaluate("document.querySelector('#sheet').open"), "鍵盤收起來，分頁列就回來")
+    for k, v in (("priceO", "75"), ("fee", "30"), ("vendor", "abc"), ("note", "xyz")): typein(f"#cart [name={k}]", v)
+    g.tap("#cart button.main"); wait_txt("新增 1 顆"); ok([(t["price"], t["fee"], t["vendor"], t["note"]) for t in txs()] == [(75, 30, "abc", "xyz")], "正在填欄位時直接按儲存，存得進去"); ok(g.locator("#tabs").is_visible(), "存完分頁列還在")
+    act("tmode", "[data-v=in]"); g.wait_for_timeout(100); tap(36); g.focus("#cart [name=arrived]"); g.wait_for_timeout(400); ok(g.locator("#tabs").is_visible() and inview("#cart button.main"), "選下拉選單時，儲存列和分頁列都還在"); act("cart-clear"); calm()
+    go("stock"); g.tap("#fab"); g.tap("label:has(input[value=in])"); g.tap("#pick [data-act=pick] >> text=Bur-A"); typein("#rec [name=price]", "50"); typein("#rec [name=note]", "abc"); g.tap("#rec button.main"); g.wait_for_timeout(300); ok(len(txs()) == 2 and g.locator("#tabs").is_visible(), "記一筆在手機上也打得進去、存得起來")
+
     # 整批：紀錄收成一列、整批到貨、整批改、改一顆會分出來、整批刪除都能復原
+    fresh(); go("teeth"); act("tmode", "[data-v=in]"); g.wait_for_timeout(100); tap(36, 36, 46); g.fill("#cart [name=date]", "2026-12-16"); g.select_option("#cart [name=arrived]", "預訂中"); g.fill("#cart [name=priceO]", "75"); g.fill("#cart [name=fee]", "20"); g.click("#cart button.main"); wait_txt("新增 3 顆"); calm()
     go("log"); ok(g.locator(".log li").count() == 1 and "O36 × 2、O46 × 1" in g.inner_text(".log li") and "NT$245" in g.inner_text(".log li") and "預訂中" in g.inner_text(".log li"), "一次記的收成一列"); shot("37-batch")
     go("stock"); act("coming"); ok(g.locator("#sheet .need li").count() == 1, "還沒到貨也收成一列"); act("arrive"); g.wait_for_timeout(250); go("teeth"); ok((tn(36), tn(46)) == ("2", "1"), "整批到貨")
     go("log"); g.click(".log button"); ok("修改這 2 個牙位" in g.inner_text("#sheet") and g.input_value("#rec [name=arrivedOn]") == now, "打開整批，到貨日是今天"); act("rt-tooth", "[data-n='11']"); act("rt-less", "[data-k='O46']"); g.fill("#rec [name=priceO]", "80"); g.fill("#rec [name=arrivedOn]", "2026-12-20"); shot("38-batch-edit"); ok("改成新增膠牙 3 顆" in g.inner_text("#after") and "NT$260" in g.inner_text("#after"), f"整批修改預覽 {g.inner_text('#after')}")
@@ -264,7 +279,7 @@ with sync_playwright() as p:
 
     # 正在打字時，別的分頁同步進來不會打斷
     h = g.context.new_page(); h.goto(URL); h.wait_for_selector(".items li"); g.bring_to_front(); foc = lambda: g.evaluate("document.activeElement.id||document.activeElement.name")
-    g.click("#q"); g.keyboard.type("東"); h.evaluate(PUT, {"items": [item("8", "東西")]}); g.wait_for_timeout(400); ok(foc() == "q", "同步進來時游標還在搜尋框"); g.keyboard.type("西"); ok(g.input_value("#q") == "東西", "可以接著打"); g.evaluate("document.activeElement.blur()"); g.wait_for_timeout(200); ok("東西" in g.inner_text("#list"), "離開欄位就補上新資料"); g.fill("#q", "")
+    g.click("#q"); g.keyboard.type("東"); h.evaluate(PUT, {"items": [item("8", "東西")]}); g.wait_for_timeout(400); ok(foc() == "q", "同步進來時游標還在搜尋框"); g.keyboard.type("西"); ok(g.input_value("#q") == "東西", "可以接著打"); g.evaluate("document.activeElement.blur()"); g.wait_for_timeout(600); ok("東西" in g.inner_text("#list"), "離開欄位就補上新資料"); g.fill("#q", "")
     go("settings"); g.click("#cat-add [name=name]"); g.keyboard.type("矯正材料"); h.evaluate(PUT, {"items": [item("9", "別的")]}); g.wait_for_timeout(400); ok(g.input_value("#cat-add [name=name]") == "矯正材料", "正在打的新類別名稱不會被清掉"); h.close()
 
     # 統計：本月不算以後的日期、賣出不算用量；Excel 副廠也上色
