@@ -15,7 +15,6 @@ export async function init(cfg, hooks) {
   auth = firebase.auth(); fs = firebase.firestore();
   const emu = window.FIREBASE_EMULATOR;
   if (emu) { fs.useEmulator(...emu.firestore); auth.useEmulator(emu.auth, { disableWarnings: true }); }
-  auth.getRedirectResult().catch(e => H.signInError?.(why(e)));
   auth.onAuthStateChanged(u => { stop(); user = u; H.user(u && { uid: u.uid, email: (u.email || '').toLowerCase() }); });
   Store.onWrite(push);
   addEventListener('online', () => { push(); tell(); }); addEventListener('offline', tell);
@@ -93,18 +92,17 @@ export function stop() { turn++; offs.forEach(f => f()); offs = []; for (const c
 function why(e) {
   const c = e?.code || '';
   if (/popup-closed|cancelled-popup|user-cancelled/.test(c)) return '';
+  if (/popup-blocked/.test(c)) return '瀏覽器擋掉了登入視窗。允許這個網站開彈出式視窗，再按一次登入。iPhone 是到「設定」的 Safari，關掉「阻擋彈出式視窗」。';
+  if (/operation-not-supported|web-storage-unsupported/.test(c)) return '這裡開不了登入視窗，常見原因是在 LINE 或 IG 裡面直接打開。改用 Safari 或 Chrome 打開這個網站再登入。';
   if (/unauthorized-domain/.test(c)) return '這個網址還沒加進 Firebase 的「已授權網域」。';
   if (/operation-not-allowed/.test(c)) return 'Firebase 還沒開啟 Google 登入。';
   if (/network/.test(c)) return '連不到 Google，檢查網路後再試一次。';
   return '登入沒有成功，請再試一次。';
 }
-// 要在點按的當下直接呼叫，手機瀏覽器才不會擋掉登入視窗
+// 要在點按的當下直接呼叫，手機瀏覽器才不會擋掉登入視窗。
+// 只用彈出視窗：整頁跳轉登入（signInWithRedirect）放在 GitHub Pages 上，多數瀏覽器會擋第三方儲存，跳回來等於沒登入。
 export async function signIn() {
   const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
-  try { await auth.signInWithPopup(p); return ''; }
-  catch (e) {
-    if (/popup-blocked|operation-not-supported/.test(e?.code || '')) { await auth.signInWithRedirect(p); return ''; }
-    return why(e);
-  }
+  try { await auth.signInWithPopup(p); return ''; } catch (e) { return why(e); }
 }
 export async function signOut() { stop(); user = null; await auth.signOut(); }

@@ -69,7 +69,8 @@ with sync_playwright() as p:
 
     # 2. 第二台裝置
     c2, h = device(); login(h, 'a@example.com'); ok(lambda: qty(h, 'Bur-A') == '4', '第二台登入就看到同一份')
-    h.click('[data-act=use1]'); ok(lambda: qty(g, 'Bur-A') == '3', '第二台記消耗，第一台馬上更新')
+    g.click('#q'); g.keyboard.type('Bur'); h.click('[data-act=use1]'); g.wait_for_timeout(2500); ok(g.evaluate("document.activeElement.id") == 'q' and g.input_value('#q') == 'Bur', '第一台正在打字，同步進來不會打斷')
+    g.evaluate("document.activeElement.blur()"); ok(lambda: qty(g, 'Bur-A') == '3', '第二台記消耗，第一台離開欄位就更新'); g.fill('#q', '')
     g.click("#toast button") if g.locator('#toast button').count() else None
     add(g, 'Bur-B', 7); ok(lambda: qty(h, 'Bur-B') == '7', '第一台新增品項，第二台看得到')
     go(h, 'log'); h.locator('.log button', has_text='Bur-B').click(); h.click('[data-act=del-tx]'); ok(lambda: qty(g, 'Bur-B') == '0', '刪除也會同步')

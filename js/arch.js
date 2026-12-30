@@ -34,7 +34,7 @@ const f = v => v.toFixed(1);
 export function archSVG(info, sel, pre = '') {
   const arc = (cy, s) => `<path class="gumline" d="M${CX - A},${cy}A${A},${B} 0 0 ${s < 0 ? 1 : 0} ${CX + A},${cy}"/>`;
   return `<svg viewBox="0 0 360 520" role="group" aria-label="牙位圖">${arc(CY[0], -1)}${arc(CY[1], 1)}${POS.map(p => {
-    const i = info(p.n), [d, fis] = shape(p.n, p.w), cls = i.status === 'out' ? 'out' : i.stock <= 0 ? 'empty' : i.status === 'low' ? 'low' : '';
+    const i = info(p.n), [d, fis] = shape(p.n, p.w), cls = i.status === 'neg' ? 'out neg' : i.status === 'out' ? 'out' : i.stock <= 0 ? 'empty' : i.status === 'low' ? 'low' : '';
     const lab = `${pre}${p.n} ${toothName(p.n)}，庫存 ${i.stock} 顆，${STATUS_LABEL[i.status]}${i.pending ? `，這次 ${i.pending} 顆` : ''}`;
     return `<g class="t ${cls}${sel === p.n ? ' sel' : ''}" role="button" tabindex="0" data-act="tooth" data-n="${p.n}" aria-label="${lab}">
 <circle cx="${f(p.x + p.nx * 8)}" cy="${f(p.y + p.ny * 8)}" r="21" fill="transparent"/>

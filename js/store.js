@@ -10,7 +10,7 @@ export const state = { items: [], txs: [], prefs: [], meta: {}, outbox: new Map(
 const listeners = new Set(), writers = new Set();
 export const onChange = fn => listeners.add(fn);
 export const onWrite = fn => writers.add(fn);
-const emit = () => listeners.forEach(f => f());
+const emit = src => listeners.forEach(f => f(src)); // src 是 'remote' 表示別台或別的分頁改的
 
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const done = tx => new Promise((ok, no) => { tx.oncomplete = () => ok(); tx.onerror = tx.onabort = () => no(tx.error || new Error('寫入中斷')); });
@@ -27,11 +27,22 @@ function openDB(n) {
 }
 export async function open(n = GUEST, opt = {}) {
   close();
-  db = await openDB(n); name = n; cloud = !!opt.cloud;
-  db.onversionchange = () => { close(); location.reload(); }; // 另一個分頁登出或升級
-  await reload();
-  if ('BroadcastChannel' in globalThis) { channel = new BroadcastChannel(n); channel.onmessage = async () => { await reload(); emit(); }; }
+  name = n; cloud = !!opt.cloud;
+  await link(); await reload();
+  if ('BroadcastChannel' in globalThis) { channel = new BroadcastChannel(n); channel.onmessage = async () => { await reload(); emit('remote'); }; }
 }
+async function link() {
+  const d = db = await openDB(name);
+  d.onversionchange = () => { close(); location.reload(); }; // 另一個分頁登出或升級
+  d.onclose = () => { if (db === d) db = null; };
+}
+// iPhone 把 app 放到背景再回來，資料庫連線有時會斷，之後每次存都失敗。斷了就重新連一次再做；連不回來要重新載入網頁才會好（錯誤帶 lost）。
+const cut = e => /^(InvalidState|Unknown|Abort)Error$/.test(e?.name) || e?.message === '寫入中斷';
+async function steady(fn) {
+  try { if (!db) await link(); return await fn(); } catch (e) { if (!cut(e)) throw e; }
+  try { db?.close(); await link(); return await fn(); } catch (e) { throw cut(e) ? Object.assign(new Error('資料庫斷線了'), { lost: true, cause: e }) : e; }
+}
+export const ping = () => steady(() => req(db.transaction('meta').objectStore('meta').count()));
 function close() { channel?.close(); channel = null; db?.close(); db = null; }
 async function read(d) {
   const tx = d.transaction(ALL), out = {};
@@ -39,14 +50,15 @@ async function read(d) {
   return out;
 }
 async function reload() {
-  if (!db) return;
-  const r = await read(db);
+  if (!name) return;
+  const r = await steady(() => read(db));
   for (const c of COLS) state[c] = r[c];
   state.meta = Object.fromEntries(r.meta.map(x => [x.k, x.v]));
   state.outbox = new Map(r.outbox.map(x => [x.k, x]));
 }
 // recs：{ items, txs, prefs }。mark＝要上傳
-async function write(recs, mark, meta) {
+const write = (...a) => steady(() => save(...a));
+async function save(recs, mark, meta) {
   const tx = db.transaction(ALL, 'readwrite'), out = tx.objectStore('outbox'), marks = [];
   const had = Object.fromEntries(COLS.map(c => [c, new Set(mark && recs[c]?.length ? state[c].map(x => x.id) : [])]));
   for (const c of COLS) for (const r of recs[c] || []) {
@@ -82,21 +94,17 @@ export async function applyRemote(recs, meta) {
     n += rec[c].length;
   }
   await write(rec, false, meta);
-  if (n) emit();
+  if (n) emit('remote');
 }
 export const isAccount = () => cloud;
 export const pending = () => [...state.outbox.values()].map(o => ({ ...o, rec: state[o.c].find(r => r.id === o.id) })).filter(o => o.rec);
 export async function uploaded(list) {
-  const tx = db.transaction('outbox', 'readwrite'), s = tx.objectStore('outbox');
   const ok = list.filter(o => state.outbox.get(o.k)?.at === o.at); // 上傳途中又改過的，留著下一輪再傳
-  ok.forEach(o => s.delete(o.k));
-  await done(tx);
+  await steady(() => { const tx = db.transaction('outbox', 'readwrite'), s = tx.objectStore('outbox'); ok.forEach(o => s.delete(o.k)); return done(tx); });
   ok.forEach(o => state.outbox.delete(o.k));
 }
 export async function setMeta(k, v) {
-  const tx = db.transaction('meta', 'readwrite');
-  v === undefined ? tx.objectStore('meta').delete(k) : tx.objectStore('meta').put({ k, v });
-  await done(tx);
+  await steady(() => { const tx = db.transaction('meta', 'readwrite'), s = tx.objectStore('meta'); v === undefined ? s.delete(k) : s.put({ k, v }); return done(tx); });
   if (v === undefined) delete state.meta[k]; else state.meta[k] = v;
 }
 export const pref = k => state.prefs.find(p => p.id === 'main' && !p.deleted)?.[k] ?? state.meta[k] ?? null;

@@ -49,25 +49,26 @@ export function addMonths(ym, k) {
 
 // 盤點存「實際數到」(count)；舊版記的盤點沒有 count，照舊當加減幾個 (qty)。
 export const isCount = t => t?.type === 'adjust' && t.count !== null && t.count !== undefined && t.count !== '';
+export const isSale = t => t.type === 'out' && (t.use === SALE || Number(t.sale) > 0); // 賣出不算用掉
 export const arrivedIn = t => t.type !== 'in' || (t.arrived || '已到貨') === '已到貨';
 // 排序依據：新增用到貨日（按「到貨了」才有），其他用日期；同一天照記下的先後。
 export const whenOf = t => (t.type === 'in' && t.arrivedOn) || t.date;
 export const byWhen = (a, b) => whenOf(a).localeCompare(whenOf(b)) || (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id));
 // 庫存照日期順序算：期初＋已到貨的新增－消耗，遇到盤點就重設成那天數到的數量。
-// 還沒到貨的另外算在 coming。delta 是每筆盤點實際改了多少（給 Excel 和舊版用）。
+// 還沒到貨的另外算在 coming；used 是用掉的、sold 是賣出的。delta 是每筆盤點實際改了多少（給 Excel 和舊版用）。
 export function stockMap(items, txs) {
-  const m = new Map(live(items).map(i => [i.id, { stock: Number(i.opening) || 0, coming: 0, used: 0 }]));
+  const m = new Map(live(items).map(i => [i.id, { stock: Number(i.opening) || 0, coming: 0, used: 0, sold: 0 }]));
   const delta = new Map();
   for (const t of live(txs).slice().sort(byWhen)) {
     const s = m.get(t.itemId);
     if (!s) continue;
     const q = Number(t.qty) || 0;
     if (t.type === 'in') { if (arrivedIn(t)) s.stock += q; else s.coming += q; }
-    else if (t.type === 'out') { s.stock -= q; s.used += q; }
+    else if (t.type === 'out') { s.stock -= q; if (isSale(t)) s.sold += q; else s.used += q; }
     else if (isCount(t)) { const c = Number(t.count) || 0; delta.set(t.id, round(c - s.stock)); s.stock = c; }
     else { s.stock += q; delta.set(t.id, round(q)); }
   }
-  for (const s of m.values()) { s.stock = round(s.stock); s.coming = round(s.coming); s.used = round(s.used); }
+  for (const s of m.values()) { s.stock = round(s.stock); s.coming = round(s.coming); s.used = round(s.used); s.sold = round(s.sold); }
   m.delta = delta;
   return m;
 }
@@ -80,13 +81,27 @@ export function stockBefore(item, txs, t, skip) {
 export const countAfter = (txs, t, skip) => live(txs).some(x => x.itemId === t.itemId && x.id !== skip && isCount(x) && byWhen(x, t) > 0);
 
 // 規則沿用試算表：0 → 急需補貨；小於等於警戒線 → 需補貨。警戒線空白 → 不提醒。
+// 帳面變成負的另外標出來，表示有新增沒記到，要盤點。
+const hasSafe = i => i.safe !== null && i.safe !== undefined && i.safe !== '';
 export function statusOf(item, stock) {
-  const has = item.safe !== null && item.safe !== undefined && item.safe !== '';
-  if (!has) return stock > 0 ? 'ok' : 'idle';
+  if (stock < 0) return 'neg';
+  if (!hasSafe(item)) return stock > 0 ? 'ok' : 'idle';
   if (stock <= 0) return 'out';
   return stock <= Number(item.safe) ? 'low' : 'ok';
 }
-export const STATUS_LABEL = { out: '急需補貨', low: '需補貨', ok: '庫存充足', idle: '目前沒有' };
+export const STATUS_LABEL = { neg: '帳面負數', out: '急需補貨', low: '需補貨', ok: '庫存充足', idle: '目前沒有' };
+export const needsBuy = (item, stock) => hasSafe(item) && stock <= Number(item.safe);
+// 補貨清單：先抓補到警戒線的兩倍（至少 1 個）；已經訂了還沒到的先扣掉，訂夠的不列。stock(id) → { stock, coming }
+export function restock(items, stock) {
+  const list = []; let ordered = 0;
+  for (const item of live(items)) {
+    const s = stock(item.id); if (!needsBuy(item, s.stock)) continue;
+    const have = Math.max(0, s.stock) + s.coming;
+    if (s.coming > 0 && !needsBuy(item, have)) { ordered++; continue; }
+    list.push({ item, n: Math.max(1, Math.ceil(Number(item.safe) * 2 - have)) });
+  }
+  return { list, ordered };
+}
 
 export const txTotal = t => round((Number(t.qty) || 0) * (Number(t.price) || 0) + (Number(t.fee) || 0));
 
@@ -121,6 +136,20 @@ export function sortTx(a, b) {
   return b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0) || String(a.id).localeCompare(String(b.id));
 }
 
+// 一次記好幾顆膠牙時共用同一個 batch。同一批而且日期、到貨、付款這些共同欄位都一樣的收成一組（要先排好序），單獨改過的會自己一組。
+const batchKey = t => t.batch ? [t.batch, t.type, t.date, t.arrived || '已到貨', t.arrivedOn, t.paid, t.vendor, t.contact, t.use, t.note].map(x => x ?? '').join('\n') : '';
+export const sameBatch = (a, b) => !!a.batch && batchKey(a) === batchKey(b);
+export function groupTx(list) {
+  const out = [], at = new Map();
+  for (const t of list) {
+    const k = batchKey(t);
+    if (k && at.has(k)) { at.get(k).push(t); continue; }
+    const g = [t]; if (k) at.set(k, g); out.push(g);
+  }
+  for (const g of out) g.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  return out;
+}
+
 // 把訪客資料併進帳號：同名品項和同一牙位合成一項（期初庫存以帳號的為準），紀錄改掛過去；已經有的紀錄不重複。
 export function mergeGuest(acct, guest) {
   const pool = live(acct.items), ids = new Set(acct.txs.map(t => t.id)), to = new Map(), items = [], out = [];
@@ -134,24 +163,25 @@ export function mergeGuest(acct, guest) {
   return { items, txs: out };
 }
 
-export function stats(items, txs, from) {
+// from、to 是「年-月」，空白就不限。賣出另外算，不算進用量。
+export function stats(items, txs, from, to) {
   const byId = new Map(items.map(i => [i.id, i]));
   const months = new Map(), used = new Map(), cat = new Map();
-  let spend = 0, usedTotal = 0, unpaid = 0, sales = 0;
+  let spend = 0, usedTotal = 0, unpaid = 0, sales = 0, sold = 0;
   for (const t of live(txs)) {
-    if (from && t.date.slice(0, 7) < from) continue;
+    const ym = t.date.slice(0, 7), q = Number(t.qty) || 0;
+    if ((from && ym < from) || (to && ym > to)) continue;
     const it = byId.get(t.itemId); if (!it || it.deleted) continue;
     if (t.type === 'in') {
-      const v = txTotal(t), ym = t.date.slice(0, 7);
+      const v = txTotal(t);
       spend += v; if (t.paid === '未付款') unpaid += v;
       months.set(ym, (months.get(ym) || 0) + v);
       const c = it.cat || '其他'; cat.set(c, (cat.get(c) || 0) + v);
     } else if (t.type === 'out') {
-      usedTotal += Number(t.qty) || 0;
-      used.set(it.id, (used.get(it.id) || 0) + (Number(t.qty) || 0));
-      sales += Number(t.sale) || 0;
+      if (isSale(t)) { sold += q; sales += Number(t.sale) || 0; }
+      else { usedTotal += q; used.set(it.id, (used.get(it.id) || 0) + q); }
     }
   }
   const desc = m => [...m].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-  return { spend: round(spend), unpaid: round(unpaid), sales: round(sales), net: round(spend - sales), usedTotal: round(usedTotal), months, used: desc(used), cat: desc(cat) };
+  return { spend: round(spend), unpaid: round(unpaid), sales: round(sales), net: round(spend - sales), usedTotal: round(usedTotal), sold: round(sold), months, used: desc(used), cat: desc(cat) };
 }

@@ -3,7 +3,7 @@
 import { live, stockMap, isCount, statusOf, STATUS_LABEL, isTooth, toothName, toothId, makeTooth, toothLabel, parseToothKey, TEETH, normName, nextCode, uid, sortTx, round, txTotal, DEFAULT_CATS, catList, byCat, ARRIVED, PAID, USES } from './model.js';
 
 export const S = { items: '庫存總覽與耗材主檔', buy: '購買與叫貨紀錄表', use: '日常領用與消耗紀錄表', adj: '盤點調整紀錄', tooth: '膠牙庫存', toothTx: '膠牙紀錄' };
-const ID = '系統ID（勿改）';
+const ID = '系統ID（勿改）', BATCH = '批次（勿改）';
 const MAIN = 'FF0D6660', LINE = 'FFC5D4D0';
 
 /* ---------- 匯出 ---------- */
@@ -43,10 +43,10 @@ export function buildWorkbook(ExcelJS, st) {
     return ws;
   };
   const list = (ws, c, formula, n) => { for (let r = 2; r <= n; r++) ws.getCell(r, c).dataValidation = { type: 'list', allowBlank: true, showErrorMessage: false, formulae: [formula] }; };
-  const statusF = (stock, safe) => `IF(${safe}="",IF(${stock}>0,"庫存充足","目前沒有"),IF(${stock}<=0,"急需補貨",IF(${stock}<=${safe},"需補貨","庫存充足")))`;
+  const statusF = (stock, safe) => `IF(${stock}<0,"帳面負數",IF(${safe}="",IF(${stock}>0,"庫存充足","目前沒有"),IF(${stock}<=0,"急需補貨",IF(${stock}<=${safe},"需補貨","庫存充足"))))`;
   const colorStatus = (ws, ref) => ws.addConditionalFormatting({ ref, rules: [
-    { type: 'containsText', operator: 'containsText', text: '急需補貨', priority: 1, style: { font: { bold: true, color: { argb: 'FFB3261E' } }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFFBE0DD' } } } },
-    { type: 'containsText', operator: 'containsText', text: '需補貨', priority: 2, style: { font: { color: { argb: 'FF7A5200' } }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFFCEBC5' } } } },
+    ...['帳面負數', '急需補貨'].map((text, k) => ({ type: 'containsText', operator: 'containsText', text, priority: k + 1, style: { font: { bold: true, color: { argb: 'FFB3261E' } }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFFBE0DD' } } } })),
+    { type: 'containsText', operator: 'containsText', text: '需補貨', priority: 3, style: { font: { color: { argb: 'FF7A5200' } }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFFCEBC5' } } } },
   ] });
 
   // 目前庫存用「品名」對，不用編號：原表就是因為漏填編號才沒算進去
@@ -69,16 +69,18 @@ export function buildWorkbook(ExcelJS, st) {
   const w5 = sheet(S.tooth, [['牙位', 7], ['名稱', 18], ['期初庫存', 10], ['目前庫存', 10], ['安全庫存警戒線', 15], ['庫存狀態', 11], ['備註', 30]],
     teeth.map((i, k) => { const r = k + 2, s = sm.get(i.id)?.stock ?? 0; const q = (t, extra = '') => `SUMIFS(${col(S.toothTx, 'D')},${col(S.toothTx, 'B')},A${r},${col(S.toothTx, 'C')},"${t}"${extra})`;
       return [toothLabel(i), toothName(i.tooth), Number(i.opening) || 0, f(`C${r}+${q('新增', `,${col(S.toothTx, 'J')},"已到貨"`)}-${q('消耗')}+${q('盤點')}`, s), num(i.safe), f(statusF(`D${r}`, `E${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, i.id]; }));
-  colorStatus(w5, 'F2:F33');
+  colorStatus(w5, `F2:F${teeth.length + 1}`);
   const label = { in: '新增', out: '消耗', adjust: '盤點' };
-  const w6 = sheet(S.toothTx, [['日期', 12, 'yyyy/mm/dd'], ['牙位', 7], ['類型', 8], ['數量', 8], ['單價 (TWD)', 11, '#,##0.##'], ['雜費', 9, '#,##0.##'], ['總金額 (TWD)', 13, '#,##0.##'], ['購買通路', 16], ['付款狀態', 10], ['到貨狀態', 10], ['用途', 10], ['說明', 40], ['賣出金額 (TWD)', 13, '#,##0.##'], ['到貨日期', 12, 'yyyy/mm/dd'], ['盤點後數量', 11]],
-    pick(null, true).map((t, k) => { const r = k + 2, b = t.type === 'in'; return [d(t.date), toothLabel(byId.get(t.itemId)), label[t.type], dq(t), b ? num(t.price) : null, b ? num(t.fee) : null, b ? f(`D${r}*E${r}+F${r}`, txTotal(t)) : null, t.vendor || null, b ? t.paid || null : null, b ? t.arrived || '已到貨' : null, t.use || null, t.note || null, t.type === 'out' ? num(t.sale) : null, b ? dd(t.arrivedOn) : null, isCount(t) ? num(t.count) : null, t.id]; }));
+  // 「窗口」「批次」放最後面，前面欄位的公式位置才不會跑掉；批次＝同一次記的好幾顆，隱藏起來
+  const tt = pick(null, true), w6 = sheet(S.toothTx, [['日期', 12, 'yyyy/mm/dd'], ['牙位', 7], ['類型', 8], ['數量', 8], ['單價 (TWD)', 11, '#,##0.##'], ['雜費', 9, '#,##0.##'], ['總金額 (TWD)', 13, '#,##0.##'], ['購買通路', 16], ['付款狀態', 10], ['到貨狀態', 10], ['用途', 10], ['說明', 40], ['賣出金額 (TWD)', 13, '#,##0.##'], ['到貨日期', 12, 'yyyy/mm/dd'], ['盤點後數量', 11], ['窗口', 14], [BATCH, 14]],
+    tt.map((t, k) => { const r = k + 2, b = t.type === 'in'; return [d(t.date), toothLabel(byId.get(t.itemId)), label[t.type], dq(t), b ? num(t.price) : null, b ? num(t.fee) : null, b ? f(`D${r}*E${r}+F${r}`, txTotal(t)) : null, t.vendor || null, b ? t.paid || null : null, b ? t.arrived || '已到貨' : null, t.use || null, t.note || null, t.type === 'out' ? num(t.sale) : null, b ? dd(t.arrivedOn) : null, isCount(t) ? num(t.count) : null, b ? t.contact || null : null, t.batch || null, t.id]; }));
+  w6.getColumn(17).hidden = true;
 
   const names = `'${S.items}'!$C$2:$C$1000`, q = a => `"${a.join(',')}"`;
   [w2, w3, w4].forEach((w, k) => list(w, 3, names, [buy, use, adj][k].length + 200));
   list(w2, 10, q(PAID), buy.length + 200); list(w2, 11, q(ARRIVED), buy.length + 200);
   list(w3, 5, q(USES), use.length + 200);
-  list(w6, 3, q(['新增', '消耗', '盤點']), 300); list(w6, 9, q(PAID), 300); list(w6, 10, q(ARRIVED), 300); list(w6, 11, q(USES), 300);
+  const nt = tt.length + 200; list(w6, 3, q(['新增', '消耗', '盤點']), nt); list(w6, 9, q(PAID), nt); list(w6, 10, q(ARRIVED), nt); list(w6, 11, q(USES), nt);
   return wb;
 }
 
@@ -118,7 +120,7 @@ const is = (...a) => h => a.some(x => h === norm(x));
 // 舊表的「單位」「存放位置」欄只認得、不存，免得被併進備註
 const COLS = {
   items: { id: is(ID), code: is('編號'), cat: is('類別'), name: is('品名'), brand: is('品牌'), spec: has('規格'), unit: is('單位'), opening: is('期初庫存'), safe: has('安全庫存', '警戒線'), loc: is('存放位置'), note: has('備註') },
-  tx: { id: is(ID), date: is('日期', '購買日期'), code: is('編號'), name: is('品名'), tooth: is('牙位'), kind: is('類型'), qty: has('購買數量', '消耗數量', '領用消耗數量', '調整數量', '數量'), price: has('單價'), fee: h => /雜費/.test(h), total: has('總金額'), vendor: has('購買通路'), contact: has('窗口', '業務'), paid: is('付款狀態'), arrived: is('到貨狀態'), use: has('使用用途', '用途'), note: has('操作項目說明', '發票', '說明', '備註'), sale: has('賣出金額'), arrivedOn: is('到貨日期'), count: has('盤點後數量') },
+  tx: { id: is(ID), date: is('日期', '購買日期'), code: is('編號'), name: is('品名'), tooth: is('牙位'), kind: is('類型'), qty: has('購買數量', '消耗數量', '領用消耗數量', '調整數量', '數量'), price: has('單價'), fee: h => /雜費/.test(h), total: has('總金額'), vendor: has('購買通路'), contact: has('窗口', '業務'), paid: is('付款狀態'), arrived: is('到貨狀態'), use: has('使用用途', '用途'), note: has('操作項目說明', '發票', '說明', '備註'), sale: has('賣出金額'), arrivedOn: is('到貨日期'), count: has('盤點後數量'), batch: is(BATCH) },
   tooth: { id: is(ID), tooth: is('牙位'), label: is('名稱'), opening: is('期初庫存'), safe: has('安全庫存', '警戒線'), note: has('備註') },
 };
 const COMPUTED = has('目前庫存', '庫存狀態');
@@ -204,6 +206,7 @@ export function parseWorkbook(wb) {
           const on = toDate(r.arrivedOn); if (on && t.arrived === '已到貨') t.arrivedOn = on;
         }
         if (k === 'out') { t.use = text(r.use); const sale = toNum(r.sale); if (sale !== null) t.sale = sale; }
+        if (tooth && /^[\w-]{1,80}$/.test(text(r.batch))) t.batch = text(r.batch);
         out.txs.push(t);
       }
     }
@@ -228,8 +231,9 @@ const IK = ['code', 'cat', 'name', 'brand', 'spec', 'opening', 'safe', 'note'];
 const TK = ['itemId', 'type', 'date', 'qty', 'price', 'fee', 'vendor', 'contact', 'paid', 'arrived', 'use', 'note', 'sale', 'arrivedOn', 'count'];
 const TKC = TK.filter(k => k !== 'qty'); // 盤點有實際數到時，差幾個是算出來的，不拿來比
 
-export function planImport(st, parsed, mode = 'merge') {
-  const plan = { mode, items: [], txs: [], newItems: 0, updItems: 0, newTxs: 0, updTxs: 0, dup: 0, created: [], warnings: [...parsed.warnings], removed: 0 };
+// back：檔案裡有以前刪掉的紀錄（按復原、清除全部、刪品項都會留記號）時，要不要一起加回來
+export function planImport(st, parsed, mode = 'merge', back = true) {
+  const plan = { mode, items: [], txs: [], newItems: 0, updItems: 0, newTxs: 0, updTxs: 0, dup: 0, gone: 0, created: [], warnings: [...parsed.warnings], removed: 0 };
   const replace = mode === 'replace';
   const cur = replace ? [] : live(st.items);
   const pool = new Map(cur.map(i => [i.id, { ...i }]));
@@ -277,14 +281,16 @@ export function planImport(st, parsed, mode = 'merge') {
   };
   const keep = new Set();
   for (const r of parsed.txs) {
+    const old = oldTxs.get(r.id);
+    if (old?.deleted && !replace) { plan.gone++; if (!back) continue; }
     const itemId = find(r);
     if (!itemId) { plan.warnings.push(`${r.date} 的紀錄找不到編號 ${r._code}，略過`); continue; }
     const t = Object.fromEntries(Object.entries({ ...r, itemId }).filter(([k]) => !k.startsWith('_')));
     keep.add(t.id);
-    const old = oldTxs.get(t.id);
     if (old && !replace) {
-      if (r._noId || (!old.deleted && same(old, t, isCount(t) ? TKC : TK))) { plan.dup++; continue; }
       const next = { ...old, ...t }; delete next.deleted;
+      if (old.deleted) { plan.txs.push(next); plan.newTxs++; continue; }
+      if (r._noId || same(old, t, isCount(t) ? TKC : TK)) { plan.dup++; continue; }
       plan.txs.push(next); plan.updTxs++;
     } else { plan.txs.push(old ? { createdAt: old.createdAt, ...t } : t); plan.newTxs++; }
   }

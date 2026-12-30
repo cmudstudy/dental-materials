@@ -16,6 +16,15 @@ jobs:
           pip install playwright openpyxl
           playwright install --with-deps chromium
           python3 tests/e2e.py
+  safari:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 瀏覽器實測（Safari 的核心）
+        run: |
+          pip install playwright openpyxl
+          playwright install --with-deps webkit
+          BROWSER=webkit python3 tests/e2e.py
   sync:
     runs-on: ubuntu-latest
     steps:
