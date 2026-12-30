@@ -271,8 +271,9 @@ with sync_playwright() as p:
     r = g.evaluate("""async()=>{const m=await import('./js/model.js'),ym=m.today().slice(0,7),nx=m.addMonths(ym,1),s=m.stats([{id:'a'}],[{id:'1',itemId:'a',type:'in',date:ym+'-05',qty:1,price:100},{id:'2',itemId:'a',type:'in',date:nx+'-10',qty:1,price:900},{id:'3',itemId:'a',type:'out',date:ym+'-06',qty:2},{id:'4',itemId:'a',type:'out',date:ym+'-06',qty:5,use:'賣出',sale:300}],ym,ym);return [s.spend,s.usedTotal,s.sold,s.used,s.sales]}"""); ok(r == [100, 2, 5, [["a", 2]], 300], f"統計期間和賣出 {r}")
     cf = [str(x.sqref) for x in openpyxl.load_workbook(exp)["膠牙庫存"].conditional_formatting]; ok(cf == ["F2:F65"], f"Excel 兩廠牙位都有上色 {cf}")
 
-    # app 開著跨日：日期跟著換成今天
-    fresh(datetime.datetime(2026, 12, 30, 20, 0, 0)); go("teeth"); act("tmode", "[data-v=in]"); tap(36); ok(g.input_value("#cart [name=date]") == "2026-12-30", "當天的日期"); g.clock.set_system_time(datetime.datetime(2027, 1, 2, 9, 0, 0)); g.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); g.wait_for_timeout(200)
+    # app 開著跨日：日期跟著換成今天（時間要寫時區，GitHub 的機器是 UTC）
+    tw = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+    fresh(tw(2026, 12, 30, 20, 0)); go("teeth"); act("tmode", "[data-v=in]"); tap(36); ok(g.input_value("#cart [name=date]") == "2026-12-30", "當天的日期"); g.clock.set_system_time(tw(2027, 1, 2, 9, 0)); g.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); g.wait_for_timeout(200)
     ok(g.input_value("#cart [name=date]") == "2027-01-02" and "O36 × 1" in g.inner_text("#cart"), "隔天回來，日期換成今天、點好的還在"); g.click("#cart button.main"); g.wait_for_timeout(200); ok([t["date"] for t in txs()] == ["2027-01-02"], "存進去的是今天")
     ok(not errs, "沒有程式錯誤 " + "; ".join(errs[:3])); b.close()
 print(f"\n全部通過，共 {n} 項")
