@@ -60,7 +60,7 @@ with sync_playwright() as p:
     g = cx.new_page(); errs = []
     g.on("pageerror", lambda e: errs.append(str(e))); g.on("console", lambda m: m.type == "error" and errs.append(m.text))
     asked, nope = [], [False]  # 網站跳出來問「確定關閉？」時記下問了什麼；nope[0] 為 True 時按取消，平常按確定
-    g.on("dialog", lambda d: (asked.append(d.message), d.dismiss() if nope[0] else d.accept()))
+    ask = lambda d: (asked.append(d.message), d.dismiss() if nope[0] else d.accept()); g.on("dialog", ask)
     g.set_default_timeout(6000)
     shot = lambda k: g.screenshot(path=str(OUT / f"{k}.png"))
     go = lambda t: (g.evaluate("document.activeElement?.blur?.()"), g.click(f"#tabs a[href='#{t}']"), g.wait_for_timeout(120))  # 打字時分頁列會收起來，先離開欄位
@@ -235,7 +235,7 @@ with sync_playwright() as p:
     dev = dict(viewport={"width": 390, "height": 664}, has_touch=True, is_mobile=True, locale="zh-TW", timezone_id="Asia/Taipei")
     def fresh(when=None):
         global g
-        c = b.new_context(**dev); g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e)))
+        c = b.new_context(**dev); g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.on("dialog", ask)
         if when: g.clock.install(time=when)
         g.goto(URL); wait_txt("還沒有任何牙材"); return c
     PUT = "async r=>{const s=await import('./js/store.js');await s.put(r)}"
@@ -250,7 +250,7 @@ with sync_playwright() as p:
     fresh(); g.evaluate(PUT, {"items": [item("1", "Bur-A", opening=3, safe=2), item("2", "Bur-B", opening=1, safe=2), item("3", "咬合器", opening=1, safe=0)]}); g.wait_for_timeout(150)
     g.click("#fab"); g.fill("#pq", "bur-a"); g.press("#pq", "Enter"); ok("Bur-A" in g.inner_text(".picked"), "打品名按 Enter 直接選到"); act("save-next"); g.wait_for_timeout(350); ok("已記：Bur-A 消耗 1" in seen(), f"存檔並再記一筆看得到已記 {seen()}"); shot("30-toast")
     g.click("#toast button >> text=復原"); g.wait_for_timeout(200); ok(len(txs()) == 0, "對話框開著也按得到復原")
-    g.fill("#pq", "新東西"); g.press("#pq", "Enter"); g.fill("[name=nsafe]", "兩個"); g.press("[name=nsafe]", "Enter"); ok("0 以上的數字" in g.inner_text("#nerr") and inview("#nerr"), "建立品項填錯，錯誤顯示在旁邊"); print("DEBUG before", asked, nope, isopen()); act("close"); g.wait_for_timeout(300); print("DEBUG after", asked, isopen(), g.evaluate("document.activeElement?.outerHTML?.slice(0,120)"))
+    g.fill("#pq", "新東西"); g.press("#pq", "Enter"); g.fill("[name=nsafe]", "兩個"); g.press("[name=nsafe]", "Enter"); ok("0 以上的數字" in g.inner_text("#nerr") and inview("#nerr"), "建立品項填錯，錯誤顯示在旁邊"); act("close")
     g.evaluate("()=>{const P=IDBDatabase.prototype;window.T=P.transaction;let n=1;P.transaction=function(...a){if(n-->0)throw new DOMException('Connection to Indexed Database server lost','UnknownError');return T.apply(this,a)}}")
     act("use1", "[data-id='1']"); wait_txt("剩 2"); ok(qty("Bur-A") == "2", "資料庫斷線一次會自己重連再存")
     g.click("#fab"); g.click("#pick [data-act=pick]"); g.evaluate("()=>{IDBDatabase.prototype.transaction=function(){throw new DOMException('Connection to Indexed Database server lost','UnknownError')}}"); g.click("#rec button.main"); g.wait_for_timeout(300); ok("資料庫斷線了" in seen() and "重新開啟" in seen(), f"存不進去看得到訊息 {seen()}"); shot("31-lost")
@@ -330,7 +330,7 @@ with sync_playwright() as p:
     # 帳號方塊：手動同步
     tw = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
     c = b.new_context(**dev, service_workers="block"); c.route("**/js/firebase-config.js", lambda r: r.fulfill(content_type="text/javascript", body=FAKE)); c.add_init_script(STUB)
-    g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.clock.install(time=tw(2026, 12, 31, 12, 0)); g.goto(URL + "#settings")
+    g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.on("dialog", ask); g.clock.install(time=tw(2026, 12, 31, 12, 0)); g.goto(URL + "#settings")
     syn = lambda: g.inner_text("#view [data-act=sync]"); line = lambda: g.inner_text("#sync-line"); names = lambda: g.evaluate("import('./js/store.js').then(s=>s.state.items.map(i=>i.name))"); done = lambda: (wait_txt("同步好了"), calm(), syn() == "手動同步" and line() == "已經全部同步")[2]
     far = lambda k, name: g.evaluate("([k,n])=>F.put('dental/u1/items',k,{id:k,code:'D-00'+k,name:n,cat:'車針',opening:3,safe:null,note:'',at:Date.now(),createdAt:Date.now()})", [k, name])
     synced = lambda: g.wait_for_function("document.querySelector('#sync-line')?.textContent==='已經全部同步'"); mine = lambda k, name: (g.evaluate(PUT, {"items": [item(k, name)]}), g.wait_for_timeout(150))
@@ -361,7 +361,7 @@ with sync_playwright() as p:
     def gated(ua, fb=NOUSER):
         global g
         c = b.new_context(**dev, user_agent=ua, service_workers="block"); c.route("**/js/firebase-config.js", lambda r: r.fulfill(content_type="text/javascript", body=fb)); c.add_init_script(STUB)
-        g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.goto(URL); g.wait_for_selector(".gate h1"); g.wait_for_timeout(120); return c
+        g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.on("dialog", ask); g.goto(URL); g.wait_for_selector(".gate h1"); g.wait_for_timeout(120); return c
     outs = lambda: g.eval_on_selector_all(".gate a", "l=>l.map(a=>[a.textContent,a.getAttribute('href')])"); login = lambda: g.locator(".gate [data-act=sign-in]").count()
     for app, ua, to in (("LINE", IPHONE + "Mobile/15E148 Safari Line/15.9.0", link), ("LINE", DROID + "Line/15.9.0/IAB", link), ("IG", IPHONE + "Mobile/22F76 Instagram 400.0.0.31.65 (iPhone16,1; iOS 18_5; zh_TW) Safari/604.1", "instagram://extbrowser/?url=" + q), ("IG", DROID + "Instagram 400.0.0.46.85 Android (35/15)", INTENT),
                         ("Threads", IPHONE + "Mobile/22F76 Barcelona 400.0.0.31.65 (iPhone16,1; iOS 18_5; zh_TW)", "barcelona://extbrowser/?url=" + q), ("Messenger", IPHONE + "Mobile/22F76 [FBAN/MessengerForiOS;FBAV/500.0;FBLC/zh_TW]", "x-safari-" + link), ("Messenger", DROID + "[FB_IAB/Orca-Android;FBAV/500.0;]", INTENT),
