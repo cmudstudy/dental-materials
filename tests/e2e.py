@@ -65,6 +65,7 @@ with sync_playwright() as p:
     shot = lambda k: g.screenshot(path=str(OUT / f"{k}.png"))
     go = lambda t: (g.evaluate("document.activeElement?.blur?.()"), g.click(f"#tabs a[href='#{t}']"), g.wait_for_timeout(120))  # 打字時分頁列會收起來，先離開欄位
     act = lambda a, x="": g.click(f"[data-act='{a}']{x}")
+    shut = lambda: (act("close"), g.wait_for_timeout(100), g.evaluate("document.querySelector('#ask').open") and act("ask-close"))  # 改過的表單會跳「還沒儲存」小框，這時按「不存，關閉」
     qty = lambda name: g.locator(".items li", has_text=name).locator(".qty b").inner_text()
     wait_txt = lambda t: g.wait_for_selector(f"text={t}")
     noover = lambda k: ok(g.evaluate("document.documentElement.scrollWidth<=innerWidth"), f"{k} 沒有橫向溢出")
@@ -92,11 +93,11 @@ with sync_playwright() as p:
     act("close"); act("ask-close"); g.wait_for_timeout(150); ok(not askopen() and not isopen(), "按「不存，關閉」才關掉")
     g.click("#fab"); g.click("#rec label:has(input[value=in])"); g.click("#rec label:has(input[value=adjust])"); act("close"); g.wait_for_timeout(150); ok(not isopen() and not askopen(), "只切換消耗／新增／盤點不算改過，直接關")
     g.click("#fab"); g.fill("#pq", "Bur"); act("close"); g.wait_for_timeout(150); ok(not isopen() and not askopen(), "只打搜尋字不算改過，直接關")
-    g.locator(".items .name").first.click(); act("close"); g.wait_for_timeout(150); ok(not isopen() and not asked, "只看的視窗按關閉直接關")
+    g.locator(".items .name").first.click(); shut(); g.wait_for_timeout(150); ok(not isopen() and not asked, "只看的視窗按關閉直接關")
     # 盤點之後補記更早日期的紀錄：照日期算，不改變現在的庫存
     g.click("#fab"); g.click("#pick [data-act=pick]"); g.fill("#rec [name=date]", "2026-12-16"); ok("這天之後有盤點" in g.inner_text("#after"), "補記到盤點之前會提示"); g.click("#rec button.main"); g.wait_for_timeout(200); ok(qty("Bur-FG271") == "1", "盤點前補記的消耗不改變現在的庫存")
-    go("log"); g.locator(".log button", has_text="盤點數到").first.click(); ok(g.inner_text("#qlab") == "實際數到" and g.input_value("#rec [name=qty]") == "1", "打開盤點顯示實際數到"); act("close"); go("stock")
-    g.click("#fab"); g.click("#pick [data-act=pick]"); g.fill("[name=qty]", "5"); ok("變成負的" in g.inner_text("#after"), "超用會提醒"); g.fill("[name=qty]", "abc"); g.click("#rec button.main"); ok("大於 0" in g.inner_text("#rec .err"), "擋下亂填的數量"); act("close")
+    go("log"); g.locator(".log button", has_text="盤點數到").first.click(); ok(g.inner_text("#qlab") == "實際數到" and g.input_value("#rec [name=qty]") == "1", "打開盤點顯示實際數到"); shut(); go("stock")
+    g.click("#fab"); g.click("#pick [data-act=pick]"); g.fill("[name=qty]", "5"); ok("變成負的" in g.inner_text("#after"), "超用會提醒"); g.fill("[name=qty]", "abc"); g.click("#rec button.main"); ok("大於 0" in g.inner_text("#rec .err"), "擋下亂填的數量"); shut()
 
     # 匯入原表
     go("settings")
@@ -111,8 +112,8 @@ with sync_playwright() as p:
     g.click("#toast button >> text=復原"); wait_txt("已回到匯入前"); go("settings"); t = imp(src, False); ok("以前刪掉的 5 筆也加回來" in t and re.search(r"新紀錄\s*5", t), "復原後再匯入，會問以前刪掉的要不要加回來")
     g.uncheck("[name=iback]"); ok(re.search(r"新紀錄\s*0", g.inner_text("#sheet")), "不勾就不加回來"); g.check("[name=iback]"); act("import-go"); g.wait_for_timeout(300); go("stock"); ok(four() == ("2", "3", "3", "0"), "復原後再匯入，庫存一樣算對")
     shot("04-stock"); g.screenshot(path=str(OUT/"04b-stock-full.png"), full_page=True); noover("庫存")
-    ok("未到貨" in g.inner_text("#list"), "未到貨不算進庫存"); ok("已訂 3" in g.locator(".need li", has_text="下顎固位彈片").inner_text(), "要補貨標出已經訂了"); act("coming"); act("arrive"); wait_txt("到貨日記今天"); ok(not g.evaluate("document.querySelector('#sheet').open"), "都到貨了就關掉清單"); ok(qty("下顎固位彈片") == "3", "到貨後加進庫存"); g.locator(".items .name", has_text="下顎固位彈片").click(); shot("05-item"); act("close")
-    go("settings"); t = imp(src, False); ok("沒有要匯入的內容" in t, "同一份檔案重複匯入不會重複"); act("close")
+    ok("未到貨" in g.inner_text("#list"), "未到貨不算進庫存"); ok("已訂 3" in g.locator(".need li", has_text="下顎固位彈片").inner_text(), "要補貨標出已經訂了"); act("coming"); act("arrive"); wait_txt("到貨日記今天"); ok(not g.evaluate("document.querySelector('#sheet').open"), "都到貨了就關掉清單"); ok(qty("下顎固位彈片") == "3", "到貨後加進庫存"); g.locator(".items .name", has_text="下顎固位彈片").click(); shot("05-item"); shut()
+    go("settings"); t = imp(src, False); ok("沒有要匯入的內容" in t, "同一份檔案重複匯入不會重複"); shut()
 
     # 膠牙
     go("teeth"); shot("06-teeth0"); act("tmode", "[data-v=in]")
@@ -127,7 +128,7 @@ with sync_playwright() as p:
     ok(sales == [300], f"膠牙一起賣出，金額只記在第一顆 {sales}"); ok([g.text_content(f".t[data-n='{k}'] .n") for k in (36, 46, 16, 11, 21)] == ["1", "4", "3", "2", "0"], "每顆牙分開計數")
     act("tooth-safe"); g.fill("[name=safe]", "2"); g.click("#tsafe button.main"); g.wait_for_timeout(400); shot("08-teeth"); ok("3 個牙位要補" in g.inner_text(".mid"), "膠牙警戒線"); g.evaluate("scrollTo(0,0)"); shot("08-teeth"); noover("膠牙")
     g.screenshot(path=str(OUT/"08b-teeth-full.png"), full_page=True)
-    g.click(".t[data-n='36'] .n", force=True); shot("09-tooth"); ok("左下第一大臼齒" in g.inner_text("#sheet"), "牙位名稱"); act("close")
+    g.click(".t[data-n='36'] .n", force=True); shot("09-tooth"); ok("左下第一大臼齒" in g.inner_text("#sheet"), "牙位名稱"); shut()
     # 原廠 O、副廠 T：牙位冠代號、各自計數、各自的警戒線，同一次可以混著記
     tid = lambda k: g.text_content(f".t[data-n='{k}'] .id"); tn = lambda k: g.text_content(f".t[data-n='{k}'] .n")
     ok(tid(36) == "O36", "原廠牙位冠 O"); act("tmaker", "[data-v=T]"); ok(tid(36) == "T36" and tn(36) == "0", "切到副廠，牙位冠 T")
@@ -138,7 +139,7 @@ with sync_playwright() as p:
     act("tooth-safe"); g.fill("[name=safe]", "2"); g.click("#tsafe button.main"); g.wait_for_timeout(400); ok("1 個牙位要補" in g.inner_text(".mid"), "副廠自己的警戒線"); shot("09c-teeth-T"); noover("膠牙副廠")
     act("tmaker", "[data-v=O]"); ok("2 個牙位要補" in g.inner_text(".mid"), "原廠警戒線沒被改到")
     go("stock"); ok("O36" in g.inner_text("#view") and "T36" in g.inner_text("#view"), "首頁列出兩廠要補的牙位")
-    g.click("#fab"); g.fill("#pq", "t36"); t = g.inner_text("#pick"); ok("膠牙 T36" in t and "O36" not in t, "搜尋 T36 只找副廠"); g.fill("#pq", "36"); t = g.inner_text("#pick"); ok("膠牙 O36" in t and "膠牙 T36" in t, "搜尋 36 兩廠都找到"); act("close")
+    g.click("#fab"); g.fill("#pq", "t36"); t = g.inner_text("#pick"); ok("膠牙 T36" in t and "O36" not in t, "搜尋 T36 只找副廠"); g.fill("#pq", "36"); t = g.inner_text("#pick"); ok("膠牙 O36" in t and "膠牙 T36" in t, "搜尋 36 兩廠都找到"); shut()
     go("log"); shot("10-log"); noover("紀錄"); g.fill("#lq", "諾保科"); shot("10b-log"); ok(g.locator(".log li").count() == 1 and "O36 × 5" in g.inner_text(".log li") and "+16" in g.inner_text(".log li"), "搜尋紀錄；一次記的好幾顆收成一列")
     g.fill("#lq", ""); g.locator(".log button", has_text="Bur-SF41").click(); g.fill("[name=qty]", "4"); g.click("#rec button.main"); g.wait_for_timeout(200); go("stock"); ok(qty("Bur-SF41") == "4", "修改紀錄會重算庫存")
     go("stats"); g.screenshot(path=str(OUT/"11-stats.png"), full_page=True); noover("統計"); spend = g.inner_text(".figs dd >> nth=0")
@@ -147,7 +148,7 @@ with sync_playwright() as p:
     go("stock"); g.click("#fab"); g.fill("#pq", "Bur-FG330"); g.locator("#pick [data-act=pick]").first.click(); ok(g.locator("#rec [data-sale]").is_hidden(), "沒選賣出不顯示賣出金額")
     g.click("#rec label:has(input[value=賣出])"); g.fill("#rec [name=sale]", "200"); g.click("#rec button.main"); wait_txt("已記：Bur-FG330 消耗 1")
     go("log"); ok("賣 NT$200" in g.inner_text("#loglist"), "紀錄列表顯示賣出金額")
-    go("stock"); act("new-item"); t = g.inner_text("#sheet"); ok("單位" not in t and "存放位置" not in t, "新增品項不用填單位、存放位置"); act("close")
+    go("stock"); act("new-item"); t = g.inner_text("#sheet"); ok("單位" not in t and "存放位置" not in t, "新增品項不用填單位、存放位置"); shut()
 
     # 類別：設定裡統一管理，可排序、改名、刪除；品項表單用下拉選
     chips = lambda: g.eval_on_selector_all("[aria-label=依類別篩選] [data-act=cat]", "l=>l.slice(1).map(b=>b.textContent)")
@@ -188,7 +189,7 @@ with sync_playwright() as p:
     pr = g.evaluate("""async()=>{const s=await import('./js/store.js'),m=await import('./js/model.js');return m.live(s.state.txs).filter(t=>t.date==='2026-12-21').map(t=>[t.itemId,t.price])}"""); ok(sorted(pr) == [["T47", 80], ["TT47", 60]], f"原廠副廠單價各記各的 {pr}")
     g.click("#fab"); act("rt-open"); act("rt-tooth", "[data-n='47']"); act("rt-tooth", "[data-n='47']"); act("rt-tooth", "[data-n='47']"); ok("變成負的" in g.inner_text("#after"), "記一筆消耗膠牙超用會提醒")
     act("rt-less", "[data-k='O47']"); g.click("#rec button.main"); wait_txt("已記：膠牙消耗 2 顆")
-    g.click("#fab"); g.click("label:has(input[value=adjust])"); act("rt-open"); act("rt-tooth", "[data-n='47']"); ok("膠牙 O47" in g.inner_text("#pick") and g.locator("#qbox").is_visible(), "盤點膠牙一次選一顆"); act("close")
+    g.click("#fab"); g.click("label:has(input[value=adjust])"); act("rt-open"); act("rt-tooth", "[data-n='47']"); ok("膠牙 O47" in g.inner_text("#pick") and g.locator("#qbox").is_visible(), "盤點膠牙一次選一顆"); shut()
     go("teeth"); ok(tn(47) == "0", "記一筆記的原廠膠牙有算進庫存"); act("tmaker", "[data-v=T]"); ok(tn(47) == "1", "記一筆記的副廠膠牙有算進庫存"); act("tmaker", "[data-v=O]")
     # 修改膠牙紀錄換牙位：按「換一個」直接開牙位圖，點了就換成那一顆，數量照原本，按儲存要存得起來
     num = lambda k: int(tn(k).replace("−", "-")); b47, b46 = num(47), num(46)
@@ -223,7 +224,7 @@ with sync_playwright() as p:
         with g.expect_download() as d: g.click("#view [data-act=export]")
         d.value.save_as(OUT/"off.xlsx"); ok(True, "離線也能匯出"); cx.set_offline(False)
         go("settings"); act("update"); wait_txt("已經是最新版"); ok(True, "檢查更新")
-    g.evaluate("location.hash='stock'"); g.click("#fab"); g.click("#rec [data-act=save-next]"); ok("先選一個品項" in g.inner_text("#rec .err"), "沒選品項會提示"); act("close")
+    g.evaluate("location.hash='stock'"); g.click("#fab"); g.click("#rec [data-act=save-next]"); ok("先選一個品項" in g.inner_text("#rec .err"), "沒選品項會提示"); shut()
     act("theme", "[data-v=dark]") if g.locator("[data-act=theme]").count() else (go("settings"), act("theme", "[data-v=dark]")); go("teeth"); shot("13-dark-teeth"); go("stock"); shot("14-dark-stock")
     g.evaluate("localStorage.removeItem('dm-theme');delete document.documentElement.dataset.theme"); g.set_viewport_size({"width": 1280, "height": 860})
     for t in ("stock", "teeth", "stats"): go(t); shot("20-desk-" + t); noover("桌機 " + t)
@@ -257,25 +258,25 @@ with sync_playwright() as p:
     fresh(); g.evaluate(PUT, {"items": [item("1", "Bur-A", opening=3, safe=2), item("2", "Bur-B", opening=1, safe=2), item("3", "咬合器", opening=1, safe=0)]}); g.wait_for_timeout(150)
     g.click("#fab"); g.fill("#pq", "bur-a"); g.press("#pq", "Enter"); ok("Bur-A" in g.inner_text(".picked"), "打品名按 Enter 直接選到"); act("save-next"); g.wait_for_timeout(350); ok("已記：Bur-A 消耗 1" in seen(), f"存檔並再記一筆看得到已記 {seen()}"); shot("30-toast")
     g.click("#toast button >> text=復原"); g.wait_for_timeout(200); ok(len(txs()) == 0, "對話框開著也按得到復原")
-    g.fill("#pq", "新東西"); g.press("#pq", "Enter"); g.fill("[name=nsafe]", "兩個"); g.press("[name=nsafe]", "Enter"); ok("0 以上的數字" in g.inner_text("#nerr") and inview("#nerr"), "建立品項填錯，錯誤顯示在旁邊"); act("close")
+    g.fill("#pq", "新東西"); g.press("#pq", "Enter"); g.fill("[name=nsafe]", "兩個"); g.press("[name=nsafe]", "Enter"); ok("0 以上的數字" in g.inner_text("#nerr") and inview("#nerr"), "建立品項填錯，錯誤顯示在旁邊"); shut()
     g.evaluate("()=>{const P=IDBDatabase.prototype;window.T=P.transaction;let n=1;P.transaction=function(...a){if(n-->0)throw new DOMException('Connection to Indexed Database server lost','UnknownError');return T.apply(this,a)}}")
     act("use1", "[data-id='1']"); wait_txt("剩 2"); ok(qty("Bur-A") == "2", "資料庫斷線一次會自己重連再存")
     g.click("#fab"); g.click("#pick [data-act=pick]"); g.evaluate("()=>{IDBDatabase.prototype.transaction=function(){throw new DOMException('Connection to Indexed Database server lost','UnknownError')}}"); g.click("#rec button.main"); g.wait_for_timeout(300); ok("資料庫斷線了" in seen() and "重新開啟" in seen(), f"存不進去看得到訊息 {seen()}"); shot("31-lost")
-    g.evaluate("()=>{IDBDatabase.prototype.transaction=T}"); act("close"); calm()
+    g.evaluate("()=>{IDBDatabase.prototype.transaction=T}"); shut(); calm()
 
     # 庫存不夠先提醒、負數標出來；警戒線填 0 用完才提醒
     ok(g.locator(".items li", has_text="咬合器").locator(".st").inner_text() == "庫存充足", "只有一件、警戒線 0，不提醒"); act("use1", "[data-id='3']"); wait_txt("剩 0"); ok(g.locator(".items li", has_text="咬合器").locator(".st").inner_text() == "急需補貨", "用完才提醒")
     calm(); act("use1", "[data-id='3']"); ok("變成負的" in g.inner_text("#after") and "已經沒有了" in seen(), "庫存 0 按用 1 會先開表單提醒"); g.click("#rec button.main"); g.wait_for_timeout(200); ok("帳面負數" in g.locator(".items li", has_text="咬合器").inner_text(), "負數標成帳面負數"); shot("32-neg"); calm()
 
     # 先填單價再選品項不會被清掉；看全部要補的有標示也能取消
-    g.click("#fab"); g.click("label:has(input[value=in])"); g.fill("#rec [name=price]", "88"); g.click("#pick [data-act=pick] >> text=Bur-A"); ok(g.input_value("#rec [name=price]") == "88", "先填的單價不會被清掉"); g.wait_for_timeout(450); ok(inview("#rec button.main"), "記一筆不用捲就看得到儲存"); act("close")
+    g.click("#fab"); g.click("label:has(input[value=in])"); g.fill("#rec [name=price]", "88"); g.click("#pick [data-act=pick] >> text=Bur-A"); ok(g.input_value("#rec [name=price]") == "88", "先填的單價不會被清掉"); g.wait_for_timeout(450); ok(inview("#rec button.main"), "記一筆不用捲就看得到儲存"); shut()
     g.evaluate(PUT, {"items": [item(str(k), f"要補{k}", safe=2, opening=1) for k in range(10, 16)]}); g.wait_for_timeout(150); act("need-all"); ok("只看要補的" in g.inner_text("#list") and "咬合器" in g.inner_text("#list") and g.locator(".items li").count() == 9, "只看要補的有標示"); shot("33-need")
     g.click(".only button"); ok(g.locator(".items li").count() == 9 or g.locator(".only").count() == 0, "按看全部就取消"); ok(g.locator(".only").count() == 0, "標示跟著消失")
 
     # 補貨清單：扣掉已經訂的
     g.evaluate(PUT, {"items": [item("20", "訂夠了", safe=2), {"id": "T36", "kind": "tooth", "tooth": 36, "maker": "O", "opening": 0, "safe": 2}, {"id": "TT47", "kind": "tooth", "tooth": 47, "maker": "T", "opening": 1, "safe": 2}], "txs": [{"id": "p1", "type": "in", "itemId": "20", "date": "2026-12-01", "qty": 5, "arrived": "預訂中"}, {"id": "p2", "type": "in", "itemId": "T36", "date": "2026-12-01", "qty": 1, "arrived": "預訂中"}]}); g.wait_for_timeout(150)
     ok("已訂 5" in g.inner_text("#view") or g.locator(".need li").count() > 5, "要補貨"); act("buy-list"); t = g.input_value("#buy-text"); print("  " + t.replace("\n", "｜"))
-    ok("Bur-B × 3" in t and "訂夠了" not in t and "膠牙 原廠：36 × 3" in t and "膠牙 副廠：47 × 3" in t and "1 項沒列進來" in g.inner_text("#sheet"), "補貨清單補到警戒線兩倍、扣掉已訂的"); shot("34-buy"); act("copy-buy"); g.wait_for_timeout(200); ok("已複製" in seen(), "複製後有提示"); act("close")
+    ok("Bur-B × 3" in t and "訂夠了" not in t and "膠牙 原廠：36 × 3" in t and "膠牙 副廠：47 × 3" in t and "1 項沒列進來" in g.inner_text("#sheet"), "補貨清單補到警戒線兩倍、扣掉已訂的"); shot("34-buy"); act("copy-buy"); g.wait_for_timeout(200); ok("已複製" in seen(), "複製後有提示"); shut()
 
     # 膠牙分頁：兩廠顏色不同、儲存列看得到、換模式換分頁都留著、存完回到預設
     fresh(); go("teeth"); gum = lambda: g.evaluate("getComputedStyle(document.querySelector('.gumline')).stroke"); a = gum(); act("tmaker", "[data-v=T]"); ok(gum() != a, "副廠的牙位圖換顏色"); shot("35-teeth-T"); act("tmaker", "[data-v=O]")
@@ -358,7 +359,7 @@ with sync_playwright() as p:
     g.evaluate("()=>{shareErr='AbortError'}"); act("share-url"); g.wait_for_timeout(100); ok(len(got()) == 1 and seen() == "" and not g.evaluate("document.querySelector('#sheet').open"), "自己關掉分享選單就不做事")
     g.evaluate("()=>{shareErr='NotAllowedError'}"); act("share-url"); wait_txt("已複製網址"); ok(got()[1:] == [link], "分享選單開不了就改成複製"); calm()
     g.evaluate("()=>{shareErr='';coarse=false}"); act("share-url"); wait_txt("已複製網址"); ok(got() == [link], "電腦按了直接複製"); calm()
-    g.evaluate("()=>{noclip=true}"); act("share-url"); ok(g.input_value("#share-box") == link and g.evaluate("(()=>{const i=document.querySelector('#share-box');return i.selectionEnd-i.selectionStart===i.value.length})()"), "不能複製就列出網址、先選好"); shot("47-share-box"); act("close")
+    g.evaluate("()=>{noclip=true}"); act("share-url"); ok(g.input_value("#share-box") == link and g.evaluate("(()=>{const i=document.querySelector('#share-box');return i.selectionEnd-i.selectionStart===i.value.length})()"), "不能複製就列出網址、先選好"); shot("47-share-box"); shut()
     g.set_viewport_size({"width": 340, "height": 664}); noover("小手機帳號方塊"); g.set_viewport_size({"width": 390, "height": 664})
     g.evaluate("localStorage.setItem('dm-mode','guest')"); g.goto(link + "#settings"); g.wait_for_selector("[data-act=to-login]"); ok(g.locator("[data-act=share-url]").is_visible() and g.locator("[data-act=sync]").count() == 0, "沒登入也能分享網址，沒有手動同步"); shot("48-guest"); noover("沒登入的帳號方塊"); act("share-url"); g.wait_for_timeout(100); ok(got() == [{"title": "牙材管理", "url": link}], "用分享來的網址打開，再分享也一樣")
 
@@ -379,7 +380,7 @@ with sync_playwright() as p:
     for name, ua in (("Safari", IPHONE + "Version/18.5 Mobile/15E148 Safari/604.1"), ("iPhone 主畫面版", IPHONE + "Mobile/15E148"), ("iPhone Chrome", IPHONE + "CriOS/140.0.0.0 Mobile/15E148 Safari/604.1"), ("Android Chrome", DROID.replace("Version/4.0 ", "")), ("微信（不會當成 Messenger）", IPHONE + "Mobile/15E148 MicroMessenger/8.0.60 NetType/WIFI Language/zh_TW")):
         c = gated(ua); ok(outs() == [] and login() == 1 and g.is_enabled(".gate [data-act=sign-in]") and "只存在這台裝置" in g.inner_text(".gate"), f"{name} 照常登入"); c.close()
     gated(IPHONE + "Mobile/15E148 Safari Line/15.9.0"); shot("51-gate-line"); act("copy-url"); wait_txt("已複製網址，打開 Safari 或 Chrome 貼上"); ok(got() == [link], "登入畫面可以直接複製網址"); calm()
-    g.evaluate("()=>{noclip=oldcopy=true}"); act("copy-url"); wait_txt("已複製網址"); ok(got() == [link] and not g.evaluate("document.querySelector('#sheet').open"), "新的複製方式不能用，改用舊的也複製得到"); calm(); g.evaluate("()=>{oldcopy=false}"); act("copy-url"); ok(g.input_value("#share-box") == link, "都不能複製就列出網址"); act("close")
+    g.evaluate("()=>{noclip=oldcopy=true}"); act("copy-url"); wait_txt("已複製網址"); ok(got() == [link] and not g.evaluate("document.querySelector('#sheet').open"), "新的複製方式不能用，改用舊的也複製得到"); calm(); g.evaluate("()=>{oldcopy=false}"); act("copy-url"); ok(g.input_value("#share-box") == link, "都不能複製就列出網址"); shut()
     g.click(".gate a"); g.wait_for_url(link); g.wait_for_selector(".gate h1"); ok(outs() == [["用瀏覽器打開", link]] and "選有「預設瀏覽器」的那一項" in g.inner_text(".gate"), "LINE 沒有換過去的話，留在同一個畫面，看得到自己換的方法")
     act("guest"); wait_txt("還沒有任何牙材"); g.evaluate(PUT, {"items": [item("1", "Bur-A")]}); g.wait_for_timeout(150); go("settings"); act("to-login"); g.wait_for_selector(".gate a"); g.wait_for_timeout(150); ok("LINE 裡記過的 1 個品項、0 筆紀錄只留在 LINE 裡，不會跟過去" in g.inner_text(".gate"), "在 LINE 裡記過的會說不會跟過去"); shot("52-gate-had")
     g.set_viewport_size({"width": 340, "height": 664}); noover("小手機的登入畫面"); ok(inview(".gate a") and inview(".gate [data-act=guest]"), "小手機不用捲就看得到按鈕"); shot("53-gate-340")
