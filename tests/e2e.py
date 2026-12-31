@@ -59,6 +59,8 @@ with sync_playwright() as p:
     cx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True, locale="zh-TW", timezone_id="Asia/Taipei", accept_downloads=True)
     g = cx.new_page(); errs = []
     g.on("pageerror", lambda e: errs.append(str(e))); g.on("console", lambda m: m.type == "error" and errs.append(m.text))
+    asked, nope = [], [False]  # 網站跳出來問「確定關閉？」時記下問了什麼；nope[0] 為 True 時按取消，平常按確定
+    ask = lambda d: (asked.append(d.message), d.dismiss() if nope[0] else d.accept()); g.on("dialog", ask)
     g.set_default_timeout(6000)
     shot = lambda k: g.screenshot(path=str(OUT / f"{k}.png"))
     go = lambda t: (g.evaluate("document.activeElement?.blur?.()"), g.click(f"#tabs a[href='#{t}']"), g.wait_for_timeout(120))  # 打字時分頁列會收起來，先離開欄位
@@ -75,6 +77,15 @@ with sync_playwright() as p:
     g.click("#rec button.main"); wait_txt("已記：Bur-FG271 新增 3"); ok(qty("Bur-FG271") == "3", "新增後庫存 3")
     act("use1"); wait_txt("剩 2"); ok(qty("Bur-FG271") == "2", "用 1 後庫存 2"); g.click("#toast button >> text=復原"); g.wait_for_timeout(150); ok(qty("Bur-FG271") == "3", "復原後 3")
     g.locator(".items .name").first.click(); act("record", "[data-type=adjust]"); g.fill("[name=qty]", "1"); ok("3 → 1" in g.inner_text("#after"), "盤點預覽"); g.click("#rec button.main"); g.wait_for_timeout(200); ok(qty("Bur-FG271") == "1", "盤點後 1")
+    # 點到視窗外面不會關，要按「關閉」；改過才先問（v1.9.1）
+    isopen = lambda: g.evaluate("document.querySelector('#sheet').open")
+    g.click("#fab"); g.mouse.click(195, 12); g.wait_for_timeout(150); ok(isopen(), "點到視窗外面不會關掉")
+    g.evaluate("document.activeElement?.blur?.()"); g.keyboard.press("Escape"); g.wait_for_timeout(150); ok(not isopen() and not asked, "沒改過按 Esc 直接關，不會問")
+    g.click("#fab"); g.click("#pick [data-act=pick]"); g.mouse.click(195, 12); g.wait_for_timeout(150); ok(isopen(), "選了品項點外面也不會關")
+    nope[0] = True; act("close"); g.wait_for_timeout(150); ok(asked == ["還沒儲存，確定關閉？"] and isopen() and "Bur-FG271" in g.inner_text("#rec"), "改過按關閉會先問，按取消內容都還在")
+    g.evaluate("document.activeElement?.blur?.()"); g.keyboard.press("Escape"); g.wait_for_timeout(150); ok(len(asked) == 2 and isopen(), "改過按 Esc 也會先問")
+    nope[0] = False; act("close"); g.wait_for_timeout(150); ok(len(asked) == 3 and not isopen(), "按確定才關掉"); asked.clear()
+    g.locator(".items .name").first.click(); act("close"); g.wait_for_timeout(150); ok(not isopen() and not asked, "只看的視窗按關閉直接關")
     # 盤點之後補記更早日期的紀錄：照日期算，不改變現在的庫存
     g.click("#fab"); g.click("#pick [data-act=pick]"); g.fill("#rec [name=date]", "2026-12-16"); ok("這天之後有盤點" in g.inner_text("#after"), "補記到盤點之前會提示"); g.click("#rec button.main"); g.wait_for_timeout(200); ok(qty("Bur-FG271") == "1", "盤點前補記的消耗不改變現在的庫存")
     go("log"); g.locator(".log button", has_text="盤點數到").first.click(); ok(g.inner_text("#qlab") == "實際數到" and g.input_value("#rec [name=qty]") == "1", "打開盤點顯示實際數到"); act("close"); go("stock")
@@ -224,7 +235,7 @@ with sync_playwright() as p:
     dev = dict(viewport={"width": 390, "height": 664}, has_touch=True, is_mobile=True, locale="zh-TW", timezone_id="Asia/Taipei")
     def fresh(when=None):
         global g
-        c = b.new_context(**dev); g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e)))
+        c = b.new_context(**dev); g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.on("dialog", ask)
         if when: g.clock.install(time=when)
         g.goto(URL); wait_txt("還沒有任何牙材"); return c
     PUT = "async r=>{const s=await import('./js/store.js');await s.put(r)}"
@@ -319,7 +330,7 @@ with sync_playwright() as p:
     # 帳號方塊：手動同步
     tw = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
     c = b.new_context(**dev, service_workers="block"); c.route("**/js/firebase-config.js", lambda r: r.fulfill(content_type="text/javascript", body=FAKE)); c.add_init_script(STUB)
-    g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.clock.install(time=tw(2026, 12, 31, 12, 0)); g.goto(URL + "#settings")
+    g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.on("dialog", ask); g.clock.install(time=tw(2026, 12, 31, 12, 0)); g.goto(URL + "#settings")
     syn = lambda: g.inner_text("#view [data-act=sync]"); line = lambda: g.inner_text("#sync-line"); names = lambda: g.evaluate("import('./js/store.js').then(s=>s.state.items.map(i=>i.name))"); done = lambda: (wait_txt("同步好了"), calm(), syn() == "手動同步" and line() == "已經全部同步")[2]
     far = lambda k, name: g.evaluate("([k,n])=>F.put('dental/u1/items',k,{id:k,code:'D-00'+k,name:n,cat:'車針',opening:3,safe:null,note:'',at:Date.now(),createdAt:Date.now()})", [k, name])
     synced = lambda: g.wait_for_function("document.querySelector('#sync-line')?.textContent==='已經全部同步'"); mine = lambda k, name: (g.evaluate(PUT, {"items": [item(k, name)]}), g.wait_for_timeout(150))
@@ -350,7 +361,7 @@ with sync_playwright() as p:
     def gated(ua, fb=NOUSER):
         global g
         c = b.new_context(**dev, user_agent=ua, service_workers="block"); c.route("**/js/firebase-config.js", lambda r: r.fulfill(content_type="text/javascript", body=fb)); c.add_init_script(STUB)
-        g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.goto(URL); g.wait_for_selector(".gate h1"); g.wait_for_timeout(120); return c
+        g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.on("dialog", ask); g.goto(URL); g.wait_for_selector(".gate h1"); g.wait_for_timeout(120); return c
     outs = lambda: g.eval_on_selector_all(".gate a", "l=>l.map(a=>[a.textContent,a.getAttribute('href')])"); login = lambda: g.locator(".gate [data-act=sign-in]").count()
     for app, ua, to in (("LINE", IPHONE + "Mobile/15E148 Safari Line/15.9.0", link), ("LINE", DROID + "Line/15.9.0/IAB", link), ("IG", IPHONE + "Mobile/22F76 Instagram 400.0.0.31.65 (iPhone16,1; iOS 18_5; zh_TW) Safari/604.1", "instagram://extbrowser/?url=" + q), ("IG", DROID + "Instagram 400.0.0.46.85 Android (35/15)", INTENT),
                         ("Threads", IPHONE + "Mobile/22F76 Barcelona 400.0.0.31.65 (iPhone16,1; iOS 18_5; zh_TW)", "barcelona://extbrowser/?url=" + q), ("Messenger", IPHONE + "Mobile/22F76 [FBAN/MessengerForiOS;FBAV/500.0;FBLC/zh_TW]", "x-safari-" + link), ("Messenger", DROID + "[FB_IAB/Orca-Android;FBAV/500.0;]", INTENT),
