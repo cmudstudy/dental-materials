@@ -59,8 +59,8 @@ with sync_playwright() as p:
     cx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True, locale="zh-TW", timezone_id="Asia/Taipei", accept_downloads=True)
     g = cx.new_page(); errs = []
     g.on("pageerror", lambda e: errs.append(str(e))); g.on("console", lambda m: m.type == "error" and errs.append(m.text))
-    asked, nope = [], [False]  # 網站跳出來問「確定關閉？」時記下問了什麼；nope[0] 為 True 時按取消，平常按確定
-    ask = lambda d: (asked.append(d.message), d.dismiss() if nope[0] else d.accept()); g.on("dialog", ask)
+    asked = []  # 瀏覽器內建的確定／取消視窗不該再跳出來（v1.9.2 起改用網站自己的小框），跳了就記下來
+    g.on("dialog", lambda d: (asked.append(d.message), d.accept()))
     g.set_default_timeout(6000)
     shot = lambda k: g.screenshot(path=str(OUT / f"{k}.png"))
     go = lambda t: (g.evaluate("document.activeElement?.blur?.()"), g.click(f"#tabs a[href='#{t}']"), g.wait_for_timeout(120))  # 打字時分頁列會收起來，先離開欄位
@@ -82,9 +82,16 @@ with sync_playwright() as p:
     g.click("#fab"); g.mouse.click(195, 12); g.wait_for_timeout(150); ok(isopen(), "點到視窗外面不會關掉")
     g.evaluate("document.activeElement?.blur?.()"); g.keyboard.press("Escape"); g.wait_for_timeout(150); ok(not isopen() and not asked, "沒改過按 Esc 直接關，不會問")
     g.click("#fab"); g.click("#pick [data-act=pick]"); g.mouse.click(195, 12); g.wait_for_timeout(150); ok(isopen(), "選了品項點外面也不會關")
-    nope[0] = True; act("close"); g.wait_for_timeout(150); ok(asked == ["還沒儲存，確定關閉？"] and isopen() and "Bur-FG271" in g.inner_text("#rec"), "改過按關閉會先問，按取消內容都還在")
-    g.evaluate("document.activeElement?.blur?.()"); g.keyboard.press("Escape"); g.wait_for_timeout(150); ok(len(asked) == 2 and isopen(), "改過按 Esc 也會先問")
-    nope[0] = False; act("close"); g.wait_for_timeout(150); ok(len(asked) == 3 and not isopen(), "按確定才關掉"); asked.clear()
+    askopen = lambda: g.evaluate("document.querySelector('#ask').open")
+    act("close"); g.wait_for_timeout(150); ok(askopen() and isopen() and "還沒儲存" in g.inner_text("#ask") and not asked, "改過按關閉跳網站自己的小框，不是手機內建視窗")
+    ok(g.evaluate("document.activeElement?.dataset?.act") == "ask-stay", "小框預設選中「繼續填」"); shot("02b-ask")
+    g.mouse.click(195, 12); g.wait_for_timeout(150); ok(askopen(), "點小框外面沒有反應")
+    g.keyboard.press("Escape"); g.wait_for_timeout(150); ok(not askopen() and isopen() and "Bur-FG271" in g.inner_text("#rec"), "小框開著按 Esc 等於繼續填，內容都還在")
+    g.evaluate("document.activeElement?.blur?.()"); g.keyboard.press("Escape"); g.wait_for_timeout(150); ok(askopen() and isopen(), "改過按 Esc 也會跳小框")
+    act("ask-stay"); g.wait_for_timeout(150); ok(not askopen() and isopen() and "Bur-FG271" in g.inner_text("#rec"), "按繼續填回到表單")
+    act("close"); act("ask-close"); g.wait_for_timeout(150); ok(not askopen() and not isopen(), "按「不存，關閉」才關掉")
+    g.click("#fab"); g.click("#rec label:has(input[value=in])"); g.click("#rec label:has(input[value=adjust])"); act("close"); g.wait_for_timeout(150); ok(not isopen() and not askopen(), "只切換消耗／新增／盤點不算改過，直接關")
+    g.click("#fab"); g.fill("#pq", "Bur"); act("close"); g.wait_for_timeout(150); ok(not isopen() and not askopen(), "只打搜尋字不算改過，直接關")
     g.locator(".items .name").first.click(); act("close"); g.wait_for_timeout(150); ok(not isopen() and not asked, "只看的視窗按關閉直接關")
     # 盤點之後補記更早日期的紀錄：照日期算，不改變現在的庫存
     g.click("#fab"); g.click("#pick [data-act=pick]"); g.fill("#rec [name=date]", "2026-12-16"); ok("這天之後有盤點" in g.inner_text("#after"), "補記到盤點之前會提示"); g.click("#rec button.main"); g.wait_for_timeout(200); ok(qty("Bur-FG271") == "1", "盤點前補記的消耗不改變現在的庫存")
