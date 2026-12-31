@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.10.0', APP_DATE = '2026-12-31', APP_TIME = '20:38'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.10.1', APP_DATE = '2026-12-31', APP_TIME = '23:13'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -256,25 +256,43 @@ async function moveCat(from, to, list) {
   return catUndo(old, items);
 }
 // 拖 ≡ 排序：那列浮起來跟著手指走，其他列滑開讓位，放開時滑回空位再真的換順序。拖的時候不動 DOM，只用 translate，手機也順
+// 拖到畫面上下邊緣會自動捲動（手指停著也一直捲，捲到清單頭或尾為止），越靠邊越快；手機下面的分頁列和「記一筆」先扣掉
 let drag = null;
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const EDGE = 60, FAST = 0.9; // 離邊緣多少 px 開始捲；最靠邊時每毫秒捲幾 px
+const edges = () => {
+  let bot = innerHeight;
+  for (const el of document.querySelectorAll('#tabs, #fab')) { if (el.hidden) continue; const r = el.getBoundingClientRect(); if (r.height && r.top > innerHeight / 2) bot = Math.min(bot, r.top); }
+  return { top: 0, bot };
+};
+const dragMove = d => {
+  d.dy = Math.max(d.min, Math.min(d.max, d.cy + scrollY - d.sy - d.y)); d.li.style.translate = `0 ${d.dy}px`;
+  const at = d.mid + d.dy; d.to = d.mids.filter(m => m < at).length; // 在其他列裡排第幾（都用拖之前的位置算，捲動的量已經加進 dy）
+  d.others.forEach((r, m) => { r.style.translate = m < d.from && m >= d.to ? `0 ${d.h}px` : m >= d.from && m < d.to ? `0 ${-d.h}px` : ''; });
+};
+const autoScroll = t => {
+  const d = drag; if (!d || d.done) return;
+  const dt = Math.min(50, t - (d.t || t)); d.t = t; const { top, bot } = edges();
+  const v = d.cy < top + EDGE && d.dy > d.min ? -(top + EDGE - d.cy) : d.cy > bot - EDGE && d.dy < d.max ? d.cy - (bot - EDGE) : 0;
+  if (v && dt) { const y0 = scrollY; scrollTo({ top: y0 + Math.sign(v) * Math.max(1, Math.min(EDGE, Math.abs(v)) / EDGE * FAST * dt), behavior: 'instant' }); if (scrollY !== y0) dragMove(d); }
+  d.raf = requestAnimationFrame(autoScroll);
+};
 document.addEventListener('pointerdown', e => {
   const h = e.target.closest?.('#catlist .drag'); if (!h || drag) return;
   e.preventDefault(); const li = h.closest('li'), ul = li.parentNode, rows = [...ul.children], others = rows.filter(r => r !== li);
   const box = li.getBoundingClientRect(), top = ul.getBoundingClientRect().top - box.top, bot = ul.getBoundingClientRect().bottom - box.bottom;
-  drag = { li, ul, id: e.pointerId, y: e.clientY, dy: 0, min: Math.min(0, top) - box.height / 2, max: Math.max(0, bot) + box.height / 2, from: rows.indexOf(li), to: rows.indexOf(li), h: li.offsetHeight, mid: box.top + box.height / 2,
+  drag = { li, ul, id: e.pointerId, y: e.clientY, cy: e.clientY, sy: scrollY, dy: 0, min: Math.min(0, top) - box.height / 2, max: Math.max(0, bot) + box.height / 2, from: rows.indexOf(li), to: rows.indexOf(li), h: li.offsetHeight, mid: box.top + box.height / 2,
     others, mids: others.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; }), hs: others.map(r => r.offsetHeight) };
   ul.classList.add('sorting'); li.classList.add('lifted'); try { h.setPointerCapture(e.pointerId); } catch {}
+  drag.raf = requestAnimationFrame(autoScroll);
 });
 document.addEventListener('pointermove', e => {
   if (!drag || drag.done || e.pointerId !== drag.id || !drag.li.isConnected) return;
-  const d = drag; d.dy = Math.max(d.min, Math.min(d.max, e.clientY - d.y)); d.li.style.translate = `0 ${d.dy}px`;
-  const at = d.mid + d.dy; d.to = d.mids.filter(m => m < at).length; // 在其他列裡排第幾
-  d.others.forEach((r, m) => { r.style.translate = m < d.from && m >= d.to ? `0 ${d.h}px` : m >= d.from && m < d.to ? `0 ${-d.h}px` : ''; });
+  drag.cy = e.clientY; dragMove(drag);
 });
 const dragEnd = e => {
   if (!drag || drag.done || e.pointerId !== drag.id) return;
-  const d = drag; d.done = true; if (e.type === 'pointercancel') d.to = d.from; // 被系統手勢打斷就放回原位
+  const d = drag; d.done = true; cancelAnimationFrame(d.raf); if (e.type === 'pointercancel') d.to = d.from; // 被系統手勢打斷就放回原位
   const sum = (a, b) => d.hs.slice(a, b).reduce((x, y) => x + y, 0), y = d.to < d.from ? -sum(d.to, d.from) : sum(d.from, d.to);
   if (e.type === 'pointercancel') d.others.forEach(r => r.style.translate = '');
   const fin = () => {

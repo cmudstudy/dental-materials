@@ -170,6 +170,18 @@ ev('pointerdown',y0);for(let k=1;k<=6;k++)ev('pointermove',y0+(y1-y0)*k/6);const
     hb = g.locator("#catlist li[data-c='牙模耗材'] .drag").bounding_box(); tb = g.locator("#catlist li[data-c='車針']").bounding_box()
     g.mouse.move(hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2); g.mouse.down(); g.mouse.move(hb["x"] + hb["width"] / 2, tb["y"] + 4, steps=8); g.mouse.up(); g.wait_for_timeout(450)
     ok(order()[:2] == ["牙模耗材", "車針"], f"拖拉 ≡ 排序 {order()}"); shot("16-cats"); noover("設定類別")
+    # 拖到畫面上下邊緣會自動捲動：手指停在邊緣不動也一直捲，捲到清單頭或尾。畫面調矮，讓類別清單超過一個畫面
+    def hold(c, edge):
+        g.evaluate("""([c,edge])=>{const h=document.querySelector(`#catlist li[data-c="${c}"] .drag`);h.scrollIntoView({block:'center'});const hb=h.getBoundingClientRect(),t=document.querySelector('#tabs').getBoundingClientRect().top;
+window.ev9=(type,y)=>h.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:9,pointerType:'touch',isPrimary:true,clientX:hb.x+hb.width/2,clientY:y}));const y0=hb.y+hb.height/2,y1=edge==='bot'?t-8:8;
+window.ev9y=y1;window.sy0=scrollY;ev9('pointerdown',y0);for(let k=1;k<=4;k++)ev9('pointermove',y0+(y1-y0)*k/4)}""", [c, edge])
+        g.wait_for_timeout(1500); mv = g.evaluate("scrollY-sy0"); g.evaluate("ev9('pointerup',ev9y)"); g.wait_for_timeout(450); return mv
+    g.set_viewport_size({"width": 390, "height": 320}); first = order()[0]; ok(g.evaluate("document.querySelector('#catlist').offsetHeight") > 320 - 60, "畫面調矮後類別清單超過一個畫面")
+    mv = hold(first, "bot"); ok(mv > 0 and order()[-1] == first, f"拖到畫面下緣會自動捲動，手指停著也一直捲到清單最後 捲了 {mv} {order()}")
+    mv = hold(first, "top"); ok(mv < 0 and order()[0] == first, f"拖到畫面上緣會往回捲到清單最前面 捲了 {mv} {order()}")
+    g.emulate_media(reduced_motion="reduce"); mv = hold(first, "bot"); ok(mv > 0 and order()[-1] == first, f"手機開減少動態效果時照樣自動捲動 捲了 {mv} {order()}")
+    mv = hold(first, "top"); g.emulate_media(reduced_motion="no-preference"); ok(mv < 0 and order()[0] == first, f"減少動態效果時往回捲 捲了 {mv} {order()}")
+    ok(g.locator("#catlist li.lifted, #catlist li[style*=translate]").count() == 0, "自動捲動拖完回到平常樣子"); g.set_viewport_size({"width": 390, "height": 844})
     go("stock"); ok(chips() == ["牙模耗材", "車針", "設備"], f"庫存分頁照新順序 {chips()}"); ok(g.locator("#list .cat h3").first.inner_text() == "牙模耗材", "分組也照新順序"); go("settings")
     g.fill("#cat-add [name=name]", "車針"); g.click("#cat-add button"); ok("已經有「車針」" in g.inner_text("#cat-add .err"), "新增類別擋同名")
     g.fill("#cat-add [name=name]", "印模材"); g.click("#cat-add button"); g.wait_for_timeout(150); ok(order()[-1] == "印模材", "新增類別加到最後")
