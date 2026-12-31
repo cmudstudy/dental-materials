@@ -237,7 +237,8 @@ dl.info{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}dl.inf
 .catlist li:first-child{border-top:0}
 .catlist .cn{flex:1 1 110px;min-width:0;display:flex;align-items:baseline;gap:8px}.catlist .cn b{overflow-wrap:anywhere}
 .catlist .ops{display:flex;align-items:center;gap:6px;margin-left:auto}
-.catlist .fx{min-width:118px;text-align:center}
+.catlist .fx{min-width:58px;text-align:center}
+.catren{gap:16px;align-items:center;flex-wrap:nowrap}.catren .mini{flex:none;min-width:0;min-height:34px;padding:4px 10px;font-size:.82rem;font-weight:500}
 .catlist .drag{touch-action:none;cursor:grab;font-size:1.4rem;line-height:1;padding:8px 6px;color:var(--muted);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .catlist li.pressing{background:var(--main-soft)}.catlist li.pressing .drag{color:var(--main)}
 .catlist.sorting{position:relative;user-select:none;-webkit-user-select:none}.catlist.sorting .drag{cursor:grabbing}

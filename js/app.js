@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.10.2', APP_DATE = '2027-01-01', APP_TIME = '00:19'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.10.3', APP_DATE = '2027-01-01', APP_TIME = '01:32'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -242,12 +242,12 @@ ${vCats()}
 /* ---------- 類別 ---------- */
 function vCats() {
   const l = allCats(), n = c => D.goods.filter(i => catOf(i) === c).length;
-  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">按住右邊的 ≡ 一下再拖，調整順序（電腦也可以按 Tab 移到 ≡，再按上下鍵），庫存分頁、選單和 Excel 都照這個順序。改名時底下的品項會一起改。</p>
+  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">按住右邊的 ≡ 一下再拖，調整順序（電腦也可以按 Tab 移到 ≡，再按上下鍵），庫存分頁、選單和 Excel 都照這個順序。按「更改」可以改名或刪除，改名時底下的品項會一起改。</p>
 <ul class="catlist" id="catlist">${l.map(c => `<li data-c="${esc(c)}"><span class="cn"><b>${esc(c)}</b><span class="small muted">${n(c)} 項</span></span><span class="ops">
-${c === M.OTHER ? '<span class="small muted fx">固定</span>' : `<button class="btn sm" data-act="cat-ren" data-c="${esc(c)}">改名</button><button class="btn sm" data-act="cat-del" data-c="${esc(c)}">刪除</button>`}<span class="drag" role="button" tabindex="0" aria-label="調整「${esc(c)}」的順序，按上下鍵移動" title="拖拉排序，或按上下鍵">≡</span></span></li>`).join('')}</ul>
+${c === M.OTHER ? '<span class="small muted fx">固定</span>' : `<button class="btn sm" data-act="cat-ren" data-c="${esc(c)}">更改</button>`}<span class="drag" role="button" tabindex="0" aria-label="調整「${esc(c)}」的順序，按上下鍵移動" title="拖拉排序，或按上下鍵">≡</span></span></li>`).join('')}</ul>
 <form id="cat-add" style="margin-top:12px"><div class="row"><input name="name" class="grow" placeholder="新類別的名稱" maxlength="20" autocomplete="off" aria-label="新類別的名稱"><button class="btn">新增</button></div><p class="err" hidden></p></form></section>`;
 }
-// 改名、刪除都可以復原：記下原本的清單和品項
+// 改名、刪除都可以復原：記下原本的清單和品項。刪除鈕在「類別更改」視窗裡，比「更改」小，防誤觸（v1.10.3）
 const catUndo = (l, items) => () => run(async () => { await saveCats(l); if (items.length) await put({ items }); });
 async function moveCat(from, to, list) {
   const old = allCats(), items = D.goods.filter(i => catOf(i) === from);
@@ -782,11 +782,11 @@ const acts = {
   async 'copy-buy'() { const t = $('#buy-text'); try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); } toast('已複製，直接貼上就可以'); },
   'share-buy': () => { navigator.share({ text: $('#buy-text').value }).catch(() => {}); },
   'cat-edit': () => { ui.toCats = true; if (tab() === 'settings') render(); else location.hash = 'settings'; },
-  'cat-ren': d => show('類別改名', `<form id="cat-ren" data-c="${esc(d.c)}" style="display:grid;gap:14px"><label class="f"><span>新的名稱</span><input name="name" value="${esc(d.c)}" maxlength="20" autocomplete="off"></label><p class="muted small">「${esc(d.c)}」底下的 ${D.goods.filter(i => catOf(i) === d.c).length} 個品項會一起改。</p><p class="err" hidden></p><button class="btn main">改名</button></form>`, '[name=name]'),
+  'cat-ren': d => show('類別更改', `<form id="cat-ren" data-c="${esc(d.c)}" style="display:grid;gap:14px"><label class="f"><span>新的名稱</span><input name="name" value="${esc(d.c)}" maxlength="20" autocomplete="off"></label><p class="muted small">「${esc(d.c)}」底下的 ${D.goods.filter(i => catOf(i) === d.c).length} 個品項會一起改。</p><p class="err" hidden></p><div class="row catren"><button class="btn main grow">更改</button><button type="button" class="btn danger sm mini" data-act="cat-del" data-c="${esc(d.c)}" aria-label="刪除類別「${esc(d.c)}」">刪除</button></div></form>`, '[name=name]'),
   async 'cat-del'(d) {
     const n = D.goods.filter(i => catOf(i) === d.c).length, rest = allCats().filter(c => c !== d.c);
-    if (!n) { const u = await moveCat(d.c, M.OTHER, rest); return toast(`已刪除類別「${d.c}」`, ['復原', u]); }
-    show('刪除類別', `<p>「${esc(d.c)}」還有 ${n} 個品項，要搬到哪一類？</p><label class="f"><span>搬到</span><select id="cat-to">${rest.map(c => `<option value="${esc(c)}"${c === M.OTHER ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label><div class="row"><button class="btn danger grow" data-act="cat-del-go" data-c="${esc(d.c)}">搬過去並刪除</button><button class="btn grow" data-act="close">不刪</button></div>`);
+    if (!n) { const u = await moveCat(d.c, M.OTHER, rest); close(); return toast(`已刪除類別「${d.c}」`, ['復原', u]); }
+    show('刪除類別', `<p>「${esc(d.c)}」還有 ${n} 個品項，要搬到哪一類？</p><label class="f"><span>搬到</span><select id="cat-to">${rest.map(c => `<option value="${esc(c)}"${c === M.OTHER ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label><div class="row"><button class="btn danger grow" data-act="cat-del-go" data-c="${esc(d.c)}">搬過去並刪除</button><button class="btn grow" data-act="cat-ren" data-c="${esc(d.c)}">不刪</button></div>`);
   },
   async 'cat-del-go'(d) { const to = $('#cat-to').value, u = await moveCat(d.c, to, allCats().filter(c => c !== d.c)); close(); toast(`已刪除類別「${d.c}」，品項搬到「${to}」`, ['復原', u]); },
   'hide-hint': () => { sessionStorage.hint = 1; render(); },
@@ -876,7 +876,7 @@ document.addEventListener('submit', e => {
   else if (f.id === 'cat-ren') run(async () => {
     const old = f.dataset.c, v = f.elements.name.value.trim().replace(/\s+/g, ' '); if (v === old) return close();
     const err = catErr(v, old); if (err) return fail(f, err, 'name');
-    const u = await moveCat(old, v, allCats().map(c => c === old ? v : c)); close(); toast(`已改名為「${v}」`, ['復原', u]);
+    const u = await moveCat(old, v, allCats().map(c => c === old ? v : c)); close(); toast(`已更改為「${v}」`, ['復原', u]);
   });
   else if (f.id === 'tsafe') run(async () => {
     const v = parseNum(f.elements.safe.value); if (Number.isNaN(v) || v < 0) return fail(f, '要填 0 以上的數字，不提醒就留空白。', 'safe');
