@@ -5,14 +5,14 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.8.0', APP_DATE = '2026-12-31'; // APP_DATE 是上架日期，跑 tools/build_sw.py 會自動填
+const APP_VERSION = '1.9.0', APP_DATE = '2026-12-31', APP_TIME = '11:23'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
 const nf = n => M.round(n).toLocaleString('en-US');
 const WD = '日一二三四五六';
 const dayLabel = s => { const [y, m, d] = s.split('-').map(Number); const w = WD[new Date(y, m - 1, d).getDay()]; return `${y === new Date().getFullYear() ? '' : y + '/'}${m}/${d}（${w}）`; };
-const verText = (v = { version: APP_VERSION, date: APP_DATE }) => `${v.version}（${v.date.split('-').map(Number).join('/')} 上架）`;
+const verText = (v = { version: APP_VERSION, date: APP_DATE, time: APP_TIME }) => `${v.version}（${v.date.split('-').map(Number).join('/')}${v.time ? ' ' + v.time : ''} 上架）`;
 const newText = v => '新版本' + (v.version ? ' ' + verText(v) : ''); // 問不到是第幾版就不寫
 const sheet = $('#sheet'), view = $('#view');
 
@@ -279,15 +279,27 @@ document.addEventListener('pointerup', dragEnd); document.addEventListener('poin
 const CFG = window.FIREBASE_CONFIG;
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, del: k => { try { localStorage.removeItem(k); } catch {} } };
 let gate = null, acct = null, sdkUp = false, guestInfo = null;
-const G_BTN = '<button class="btn" data-act="guest">先不登入，只存在這台裝置</button>';
+const homeURL = new URL('./?openExternalBrowser=1', location.href).href; // 分享和換瀏覽器都用這個網址：從 LINE 點開會直接用 Safari 或 Chrome 開，別的地方打開沒有影響
+// 在別的 app 裡面打開：Google 不讓 app 內建的瀏覽器登入，登入畫面換成「用瀏覽器打開」。只認得出這幾個，其他的照平常顯示。
+const IN_APP = [['LINE', /\bLine\//i], ['IG', /Instagram/i], ['Threads', /Barcelona/i], ['Messenger', /\bMessenger|Orca-Android/i], ['FB', /FBAN|FBAV|FB_IAB/i]].find(([, r]) => r.test(navigator.userAgent))?.[0];
+// 換到外部瀏覽器的網址。LINE 是官方參數，Android 用 intent 交給預設瀏覽器；iPhone 上的 IG、FB 這幾個沒有官方做法，之後可能失效，所以畫面上一定要同時寫自己換過去的方法。
+// 要用連結讓人自己點，不能用程式自動跳，IG 和 FB 只認手指點的。
+function outURL() {
+  const [scheme, rest] = homeURL.split('://'), q = encodeURIComponent(homeURL);
+  if (IN_APP === 'LINE') return homeURL;
+  if (/Android/i.test(navigator.userAgent)) return `intent://${rest}#Intent;scheme=${scheme};action=android.intent.action.VIEW;S.browser_fallback_url=${q};end`;
+  return { IG: 'instagram://extbrowser/?url=' + q, Threads: 'barcelona://extbrowser/?url=' + q }[IN_APP] || 'x-safari-' + homeURL;
+}
+const guestBtn = where => `<button class="btn" data-act="guest">先不登入，只存在${where}</button>`;
 function vGate() {
-  const g = gate, head = (h, p) => `<h1>${h}</h1><p>${p}</p>`;
-  const had = guestInfo?.txs || guestInfo?.items ? `<p class="small">這台裝置原本有 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，登入後會問你要不要搬進帳號。</p>` : '';
+  const g = gate, head = (h, p) => `<h1>${h}</h1><p>${p}</p>`, home = () => head('牙材管理', '用 Google 帳號登入，手機和電腦會看到同一份庫存。');
+  const had = guestInfo?.txs || guestInfo?.items ? `${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄` : '', small = t => had && `<p class="small">${t}</p>`;
   return `<div class="gate"><img src="icons/icon.svg" alt="" width="88" height="88">${{
-    out: () => head('牙材管理', '用 Google 帳號登入，手機和電腦會看到同一份庫存。') + (/\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent) ? '<p class="err">現在是在 LINE、IG 或 FB 裡面打開的，Google 不讓這裡登入。用 Safari 或 Chrome 打開這個網站再登入。</p>' : '') + `<p class="err"${g.msg ? '' : ' hidden'}>${esc(g.msg)}</p><button class="btn main" data-act="sign-in"${sdkUp ? '' : ' disabled'}>${sdkUp ? '用 Google 帳號登入' : '準備登入中…'}</button>${G_BTN}${had}`,
+    app: () => home() + `<p class="err">現在是在 ${IN_APP} 裡面打開的，Google 不讓這裡登入。</p><a class="btn main" href="${esc(outURL())}">用瀏覽器打開</a><p class="small">沒有換過去的話，按${IN_APP === 'LINE' ? ' LINE 的選單，選有「預設瀏覽器」的那一項' : '畫面角落的「⋯」，選有「瀏覽器」或「Safari」的那一項'}；或是<button class="link" data-act="copy-url">複製網址</button>，貼到 Safari 或 Chrome。</p>${guestBtn(` ${IN_APP} 裡`)}${small(`${IN_APP} 裡記過的 ${had}只留在 ${IN_APP} 裡，不會跟過去。`)}`,
+    out: () => home() + `<p class="err"${g.msg ? '' : ' hidden'}>${esc(g.msg)}</p><button class="btn main" data-act="sign-in"${sdkUp ? '' : ' disabled'}>${sdkUp ? '用 Google 帳號登入' : '準備登入中…'}</button>${guestBtn('這台裝置')}${small(`這台裝置原本有 ${had}，登入後會問你要不要搬進帳號。`)}`,
     loading: () => head('登入中', '正在確認帳號…'),
-    error: () => head('現在不能登入', esc(g.msg)) + `<button class="btn main" data-act="reload">重新整理</button>${G_BTN}`,
-  }[g.st]()}</div>`;
+    error: () => head('現在不能登入', esc(g.msg)) + `<button class="btn main" data-act="reload">重新整理</button>${guestBtn('這台裝置')}`,
+  }[IN_APP && g.st !== 'loading' ? 'app' : g.st]()}</div>`;
 }
 const setGate = (st, o = {}) => { gate = { st, ...o }; close(); render(); };
 function vAccount() {
@@ -321,15 +333,18 @@ async function syncNow() {
   else if (!sdkUp) toast('登入元件還沒載好，重新整理再試一次', ['重新整理', () => location.reload()]);
   else toast(s.err || '還沒同步完，可能是網路不穩，會自動再試');
 }
-// 分享網址：手機開系統的分享選單，電腦直接複製，都不行就把網址列出來。只給首頁網址，不帶任何資料。
-// openExternalBrowser=1 是 LINE 的參數：從 LINE 點開會直接用 Safari 或 Chrome 開（LINE 裡面不能用 Google 登入），別的地方打開沒有影響。
+// 分享網址：手機開系統的分享選單，電腦直接複製。只給首頁網址，不帶任何資料。
 async function shareURL() {
-  const url = new URL('./?openExternalBrowser=1', location.href).href;
   if (navigator.share && matchMedia('(pointer:coarse)').matches) {
-    try { return await navigator.share({ title: '牙材管理', url }); } catch (e) { if (e.name === 'AbortError') return; } // AbortError：自己關掉分享選單
+    try { return await navigator.share({ title: '牙材管理', url: homeURL }); } catch (e) { if (e.name === 'AbortError') return; } // AbortError：自己關掉分享選單
   }
-  try { await navigator.clipboard.writeText(url); toast('已複製網址，直接貼上就可以'); }
-  catch { show('分享網址', `<p>這裡不能自動複製，選取下面的網址再複製。</p><textarea id="share-box" readonly rows="3" aria-label="網址">${esc(url)}</textarea>`); $('#share-box').select(); }
+  await copyURL('已複製網址，直接貼上就可以');
+}
+// 複製網址：app 內建的瀏覽器常常不給用新的複製方式，改用舊的；還是不行就把網址列出來
+async function copyURL(msg) {
+  try { await navigator.clipboard.writeText(homeURL); return toast(msg); } catch {}
+  show('複製網址', `<p>這裡不能自動複製，選取下面的網址再複製。</p><textarea id="share-box" readonly rows="3" aria-label="網址">${esc(homeURL)}</textarea>`); $('#share-box').select();
+  if (document.execCommand('copy')) { close(); toast(msg); }
 }
 const uidDB = uid => Store.GUEST + '-' + uid;
 async function peekGuest() {
@@ -727,7 +742,7 @@ const acts = {
   reload: () => location.reload(), update: () => { checkUpdate(); },
   'sign-in': () => { Cloud.signIn().then(m => { if (m) setGate('out', { msg: m }); }).catch(e => { console.error(e); setGate('out', { msg: '登入沒有成功，請再試一次。' }); }); },
   guest: () => { ls.set('dm-mode', 'guest'); location.reload(); }, 'to-login': () => { ls.del('dm-mode'); location.reload(); },
-  sync: () => { syncNow(); }, 'share-url': () => { shareURL(); }, // 不等它做完，這段時間別的按鈕照樣能按
+  sync: () => { syncNow(); }, 'share-url': () => { shareURL(); }, 'copy-url': () => { copyURL('已複製網址，打開 Safari 或 Chrome 貼上'); }, // 不等它做完，這段時間別的按鈕照樣能按
   'sign-out': () => { const n = Cloud.status().pending; show('登出', `<p>${n ? `<b class="neg">還有 ${n} 筆沒有上傳，現在登出會不見。</b>請先連上網路，等設定頁顯示「已經全部同步」再登出。` : '這台裝置上的資料會清掉，雲端的還在，再登入就會回來。'}</p><div class="row"><button class="btn ${n ? 'danger' : 'main'} grow" data-act="sign-out-go">${n ? '還是要登出' : '登出'}</button><button class="btn grow" data-act="close">取消</button></div>`); },
   async 'sign-out-go'() { const had = Store.isAccount(); userTurn = Infinity; acct = null; ls.del('dm-mode'); ls.del('dm-user'); await Cloud.signOut(); if (had) await Store.destroy(); location.reload(); },
   'move-ask': () => show('搬進帳號', `<p>這台裝置上有沒登入時記的 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，要搬進 ${esc(acct.email)} 嗎？</p><p class="muted small">帳號裡有同名的品項會合成一項，期初庫存以帳號裡的為準。</p><div class="row"><button class="btn main grow" data-act="move-go">搬進帳號</button><button class="btn grow" data-act="move-no">先不要</button></div>`),
@@ -746,7 +761,7 @@ async function checkUpdate() {
   const w = r.installing || r.waiting; if (!w) return toast(`已經是最新版 ${verText()}`);
   const v = await askVer(w); if (!ui.newVer) toast(`找到${newText(v)}，下載好會通知你。`); // 等回答的時候可能已經下載好、通知過了
 }
-// 問新版的 sw.js 它是第幾版、哪天上架；1.5 秒沒回答就不寫
+// 問新版的 sw.js 它是第幾版、什麼時候上架；1.5 秒沒回答就不寫
 const askVer = w => new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data); setTimeout(() => ok({}), 1500); w?.postMessage('version', [c.port2]); });
 document.addEventListener('click', e => {
   if (e.target === sheet) { const r = sheet.getBoundingClientRect(); if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) close(); return; }

@@ -52,7 +52,7 @@ section{margin-top:26px}
 
 /* 按鈕與欄位 */
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-weight:600;text-align:center}
-.btn.main{background:var(--main);border-color:var(--main);color:var(--on-main)}
+.btn.main{background:var(--main);border-color:var(--main);color:var(--on-main)}a.btn{text-decoration:none}
 .btn.danger{color:var(--out-ink);border-color:currentColor}
 .btn.sm{min-height:38px;padding:5px 12px;font-size:.9rem;border-radius:9px}
 .btn:disabled,.btn[aria-disabled=true]{opacity:.5;cursor:default}
@@ -168,7 +168,7 @@ details summary{cursor:pointer;font-weight:600;color:var(--main);padding:8px 0}
 
 /* 登入 */
 .gated #tabs,.gated #fab{display:none}.gated #view{margin:0 auto;max-width:440px}
-.gate{min-height:78dvh;display:flex;flex-direction:column;justify-content:center;gap:12px;text-align:center}.gate img{margin:0 auto 6px;border-radius:20px}.gate p{color:var(--muted)}.gate p b{color:var(--ink);font-size:1.15rem}.gate .err{color:var(--out-ink)}
+.gate{min-height:78dvh;display:flex;flex-direction:column;justify-content:center;gap:12px;text-align:center}.gate img{margin:0 auto 6px;border-radius:20px}.gate p{color:var(--muted);text-wrap:balance}.gate p b{color:var(--ink);font-size:1.15rem}.gate .err{color:var(--out-ink)}
 #tabs a{position:relative}.dot{position:absolute;top:7px;left:calc(50% + 11px);width:9px;height:9px;border-radius:50%;background:var(--out)}
 .dot.new{background:var(--main);padding:0;border:0} /* .new 是「建立品項」的外框，這裡要蓋掉它的留白 */
 .seg .dot{left:auto;right:10px;top:50%;margin-top:-4.5px}

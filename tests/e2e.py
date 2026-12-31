@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """瀏覽器實測。用法：python3 tests/e2e.py [截圖資料夾]（需要 playwright、openpyxl）。環境變數 BROWSER=webkit 改用 Safari 的核心跑。"""
-import datetime, functools, http.server, os, pathlib, re, sys, tempfile, threading
+import datetime, functools, http.server, json, os, pathlib, re, sys, tempfile, threading, urllib.parse
 from playwright.sync_api import sync_playwright
 import openpyxl
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -29,8 +29,9 @@ window.firebase={initializeApp(){},auth:()=>au,firestore:Object.assign(()=>fs,{T
 STUB = """window.got=[];window.coarse=true;window.shareErr='';window.noclip=false;
 Object.defineProperty(navigator,'share',{configurable:true,value:async d=>{got.push(d);if(shareErr)throw new DOMException('x',shareErr)}});
 Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async t=>{if(noclip)throw new Error('x');got.push(t)}}});
+window.oldcopy=false;document.execCommand=()=>{if(oldcopy)got.push(document.activeElement.value);return oldcopy};
 {const mm=matchMedia.bind(window);window.matchMedia=q=>q==='(pointer:coarse)'?{matches:coarse}:mm(q)}"""
-VER = "{}（{} 上架）".format(*(x if "-" not in x else "/".join(str(int(k)) for k in x.split("-")) for x in re.search(r"APP_VERSION = '([^']+)', APP_DATE = '([^']+)'", (ROOT / "js/app.js").read_text()).groups()))
+VER = (lambda v, d, t: f"{v}（{'/'.join(str(int(k)) for k in d.split('-'))} {t} 上架）")(*re.search(r"APP_VERSION = '([^']+)', APP_DATE = '([^']+)', APP_TIME = '([^']+)'", (ROOT / "js/app.js").read_text()).groups())
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{srv.server_port}/"
@@ -304,15 +305,16 @@ with sync_playwright() as p:
     r = g.evaluate("""async()=>{const m=await import('./js/model.js'),ym=m.today().slice(0,7),nx=m.addMonths(ym,1),s=m.stats([{id:'a'}],[{id:'1',itemId:'a',type:'in',date:ym+'-05',qty:1,price:100},{id:'2',itemId:'a',type:'in',date:nx+'-10',qty:1,price:900},{id:'3',itemId:'a',type:'out',date:ym+'-06',qty:2},{id:'4',itemId:'a',type:'out',date:ym+'-06',qty:5,use:'賣出',sale:300}],ym,ym);return [s.spend,s.usedTotal,s.sold,s.used,s.sales]}"""); ok(r == [100, 2, 5, [["a", 2]], 300], f"統計期間和賣出 {r}")
     cf = [str(x.sqref) for x in openpyxl.load_workbook(exp)["膠牙庫存"].conditional_formatting]; ok(cf == ["F2:F65"], f"Excel 兩廠牙位都有上色 {cf}")
 
-    # 版本號和上架日期：設定頁、換成新版後第一次打開、檢查更新、有新版本
-    fresh(); ok(g.inner_text("#toast") == "", "第一次用不會說已更新"); go("settings"); ok(f"版本 {VER}" in g.inner_text("#view"), f"設定寫出版本號和上架日期 {VER}")
+    # 版本號和上架的日期、時間：設定頁、換成新版後第一次打開、檢查更新、有新版本
+    info = json.loads(re.search(r"const INFO = (.*);", (ROOT / "sw.js").read_text())[1]); ok(re.fullmatch(r"\d{4}-\d\d-\d\d", info["date"]) and re.fullmatch(r"\d\d:\d\d", info["time"]), f"上架的日期和時間分開放，1.8.0 的頁面才看得懂日期 {info}")
+    fresh(); ok(g.inner_text("#toast") == "", "第一次用不會說已更新"); go("settings"); ok(f"版本 {VER}" in g.inner_text("#view"), f"設定寫出版本號、上架日期和時間 {VER}")
     g.evaluate("localStorage.setItem('dm-ver','1.7.1')"); g.reload(); wait_txt(f"已更新到 {VER}"); ok(True, "換成新版後第一次打開，說現在是哪一版"); shot("43-updated"); g.reload(); g.wait_for_selector("#tabs a"); g.wait_for_timeout(200); ok(g.inner_text("#toast") == "", "只說一次")
     g.evaluate("localStorage.removeItem('dm-ver');localStorage.setItem('dm-mode','guest')"); g.reload(); wait_txt(f"已更新到 {VER}"); ok(True, "從 1.7.1 以前更新上來也會說")
     if KIND == "chromium":
         g.evaluate("navigator.serviceWorker.ready.then(()=>1)"); g.wait_for_timeout(500); g.reload(); go("settings"); act("update"); wait_txt(f"已經是最新版 {VER}"); ok(True, "檢查更新，寫出目前是哪一版"); calm()
-        SWAP["/sw.js"] = (re.sub(r"const INFO = .*", 'const INFO = {"version": "9.9.9", "date": "2027-01-03"};', re.sub(r"const CACHE = .*", "const CACHE = 'dental-materials-next';", (ROOT / "sw.js").read_text())) + "self.addEventListener('install',e=>e.waitUntil(new Promise(r=>setTimeout(r,900))));").encode()
-        act("update"); wait_txt("找到新版本 9.9.9（2027/1/3 上架），下載好會通知你"); ok(True, "找到新版本時寫出版本號和上架日期"); g.wait_for_selector("#toast >> text=有新版本 9.9.9（2027/1/3 上架）"); t = g.inner_text("#view")
-        ok(f"版本 {VER}" in t and "有新版本 9.9.9（2027/1/3 上架）" in t and "重新整理，換成新版" in t, "設定同時寫出現在和新的那一版"); ok(g.locator("#tabs .dot.new").bounding_box()["width"] < 12, "設定上的新版本圓點是小圓點"); calm(); g.evaluate("scrollTo(0,99999)"); shot("44-newver"); noover("有新版本"); SWAP.pop("/sw.js")
+        SWAP["/sw.js"] = (re.sub(r"const INFO = .*", 'const INFO = {"version": "9.9.9", "date": "2027-01-03", "time": "08:05"};', re.sub(r"const CACHE = .*", "const CACHE = 'dental-materials-next';", (ROOT / "sw.js").read_text())) + "self.addEventListener('install',e=>e.waitUntil(new Promise(r=>setTimeout(r,900))));").encode()
+        act("update"); wait_txt("找到新版本 9.9.9（2027/1/3 08:05 上架），下載好會通知你"); ok(True, "找到新版本時寫出版本號、上架日期和時間"); g.wait_for_selector("#toast >> text=有新版本 9.9.9（2027/1/3 08:05 上架）"); t = g.inner_text("#view")
+        ok(f"版本 {VER}" in t and "有新版本 9.9.9（2027/1/3 08:05 上架）" in t and "重新整理，換成新版" in t, "設定同時寫出現在和新的那一版"); ok(g.locator("#tabs .dot.new").bounding_box()["width"] < 12, "設定上的新版本圓點是小圓點"); calm(); g.evaluate("scrollTo(0,99999)"); shot("44-newver"); noover("有新版本"); SWAP.pop("/sw.js")
 
     # 帳號方塊：手動同步
     tw = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
@@ -341,6 +343,29 @@ with sync_playwright() as p:
     g.evaluate("()=>{noclip=true}"); act("share-url"); ok(g.input_value("#share-box") == link and g.evaluate("(()=>{const i=document.querySelector('#share-box');return i.selectionEnd-i.selectionStart===i.value.length})()"), "不能複製就列出網址、先選好"); shot("47-share-box"); act("close")
     g.set_viewport_size({"width": 340, "height": 664}); noover("小手機帳號方塊"); g.set_viewport_size({"width": 390, "height": 664})
     g.evaluate("localStorage.setItem('dm-mode','guest')"); g.goto(link + "#settings"); g.wait_for_selector("[data-act=to-login]"); ok(g.locator("[data-act=share-url]").is_visible() and g.locator("[data-act=sync]").count() == 0, "沒登入也能分享網址，沒有手動同步"); shot("48-guest"); noover("沒登入的帳號方塊"); act("share-url"); g.wait_for_timeout(100); ok(got() == [{"title": "牙材管理", "url": link}], "用分享來的網址打開，再分享也一樣")
+
+    # 登入畫面：在別的 app 裡面打開時不能登入，換成「用瀏覽器打開」，也寫出自己換過去的方法
+    IPHONE, DROID, q = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ", "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36 ", urllib.parse.quote(link, safe="")
+    INTENT = f"intent://{link.split('://')[1]}#Intent;scheme=http;action=android.intent.action.VIEW;S.browser_fallback_url={q};end"; NOUSER = FAKE.replace("f({uid:'u1',email:'Me@example.com'})", "f(null)"); assert NOUSER != FAKE
+    def gated(ua, fb=NOUSER):
+        global g
+        c = b.new_context(**dev, user_agent=ua, service_workers="block"); c.route("**/js/firebase-config.js", lambda r: r.fulfill(content_type="text/javascript", body=fb)); c.add_init_script(STUB)
+        g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.goto(URL); g.wait_for_selector(".gate h1"); g.wait_for_timeout(120); return c
+    outs = lambda: g.eval_on_selector_all(".gate a", "l=>l.map(a=>[a.textContent,a.getAttribute('href')])"); login = lambda: g.locator(".gate [data-act=sign-in]").count()
+    for app, ua, to in (("LINE", IPHONE + "Mobile/15E148 Safari Line/15.9.0", link), ("LINE", DROID + "Line/15.9.0/IAB", link), ("IG", IPHONE + "Mobile/22F76 Instagram 400.0.0.31.65 (iPhone16,1; iOS 18_5; zh_TW) Safari/604.1", "instagram://extbrowser/?url=" + q), ("IG", DROID + "Instagram 400.0.0.46.85 Android (35/15)", INTENT),
+                        ("Threads", IPHONE + "Mobile/22F76 Barcelona 400.0.0.31.65 (iPhone16,1; iOS 18_5; zh_TW)", "barcelona://extbrowser/?url=" + q), ("Messenger", IPHONE + "Mobile/22F76 [FBAN/MessengerForiOS;FBAV/500.0;FBLC/zh_TW]", "x-safari-" + link), ("Messenger", DROID + "[FB_IAB/Orca-Android;FBAV/500.0;]", INTENT),
+                        ("FB", IPHONE + "Mobile/22F76 [FBAN/FBIOS;FBAV/575.0.0.30.70;FBLC/zh_TW]", "x-safari-" + link), ("FB", DROID + "[FB_IAB/FB4A;FBAV/575.1.0.55.73;IABMV/1;]", INTENT)):
+        c = gated(ua); t = g.inner_text(".gate"); ok(outs() == [["用瀏覽器打開", to]] and login() == 0 and f"現在是在 {app} 裡面打開的" in t and f"只存在 {app} 裡" in t and ("選有「預設瀏覽器」的那一項" in t) == (app == "LINE"), f"{app}（{'Android' if 'Android' in ua else 'iPhone'}）的登入畫面換成「用瀏覽器打開」"); noover(f"{app} 的登入畫面")
+        if app == "FB": shot("50-gate-fb")
+        c.close()
+    for name, ua in (("Safari", IPHONE + "Version/18.5 Mobile/15E148 Safari/604.1"), ("iPhone 主畫面版", IPHONE + "Mobile/15E148"), ("iPhone Chrome", IPHONE + "CriOS/140.0.0.0 Mobile/15E148 Safari/604.1"), ("Android Chrome", DROID.replace("Version/4.0 ", "")), ("微信（不會當成 Messenger）", IPHONE + "Mobile/15E148 MicroMessenger/8.0.60 NetType/WIFI Language/zh_TW")):
+        c = gated(ua); ok(outs() == [] and login() == 1 and g.is_enabled(".gate [data-act=sign-in]") and "只存在這台裝置" in g.inner_text(".gate"), f"{name} 照常登入"); c.close()
+    gated(IPHONE + "Mobile/15E148 Safari Line/15.9.0"); shot("51-gate-line"); act("copy-url"); wait_txt("已複製網址，打開 Safari 或 Chrome 貼上"); ok(got() == [link], "登入畫面可以直接複製網址"); calm()
+    g.evaluate("()=>{noclip=oldcopy=true}"); act("copy-url"); wait_txt("已複製網址"); ok(got() == [link] and not g.evaluate("document.querySelector('#sheet').open"), "新的複製方式不能用，改用舊的也複製得到"); calm(); g.evaluate("()=>{oldcopy=false}"); act("copy-url"); ok(g.input_value("#share-box") == link, "都不能複製就列出網址"); act("close")
+    g.click(".gate a"); g.wait_for_url(link); g.wait_for_selector(".gate h1"); ok(outs() == [["用瀏覽器打開", link]] and "選有「預設瀏覽器」的那一項" in g.inner_text(".gate"), "LINE 沒有換過去的話，留在同一個畫面，看得到自己換的方法")
+    act("guest"); wait_txt("還沒有任何牙材"); g.evaluate(PUT, {"items": [item("1", "Bur-A")]}); g.wait_for_timeout(150); go("settings"); act("to-login"); g.wait_for_selector(".gate a"); g.wait_for_timeout(150); ok("LINE 裡記過的 1 個品項、0 筆紀錄只留在 LINE 裡，不會跟過去" in g.inner_text(".gate"), "在 LINE 裡記過的會說不會跟過去"); shot("52-gate-had")
+    g.set_viewport_size({"width": 340, "height": 664}); noover("小手機的登入畫面"); ok(inview(".gate a") and inview(".gate [data-act=guest]"), "小手機不用捲就看得到按鈕"); shot("53-gate-340")
+    gated(IPHONE + "Mobile/15E148 Safari Line/15.9.0", "window.FIREBASE_CONFIG={};window.firebase={initializeApp(){throw new Error('x')}};"); ok(outs() == [["用瀏覽器打開", link]], "LINE 裡登入元件載不進來，照樣能換到瀏覽器")
 
     # app 開著跨日：日期跟著換成今天（時間要寫時區，GitHub 的機器是 UTC）
     fresh(tw(2026, 12, 30, 20, 0)); go("teeth"); act("tmode", "[data-v=in]"); tap(36); ok(g.input_value("#cart [name=date]") == "2026-12-30", "當天的日期"); g.clock.set_system_time(tw(2027, 1, 2, 9, 0)); g.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); g.wait_for_timeout(200)
