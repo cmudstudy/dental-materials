@@ -157,9 +157,18 @@ with sync_playwright() as p:
     go("stock"); ok(chips() == ["車針", "牙模耗材", "設備"], f"篩選標籤只列有品項的類別 {chips()}"); act("cat-edit"); g.wait_for_timeout(200)
     ok(g.evaluate("location.hash") == "#settings" and order() == ["車針", "牙模耗材", "充填耗材", "器械", "設備", "其他"], f"「編輯」開到設定的類別，第一次是內建 6 個 {order()}")
     ok(g.locator("#catlist li[data-c='其他'] [data-act=cat-del]").count() == 0, "「其他」不能刪")
-    act("cat-move", "[data-c='設備'][data-d='-1']"); g.wait_for_timeout(150); ok(order()[3:5] == ["設備", "器械"], f"按箭頭往上 {order()}")
+    ok(g.locator("#catlist [data-act=cat-move]").count() == 0 and "箭頭" not in g.inner_text("#cats"), "類別沒有上下箭頭，只能拖 ≡")
+    # 模擬手指拖 ≡：拖的時候那列浮起來、經過的列滑開讓位，放開滑回空位才換順序
+    tdrag = lambda c, t: g.evaluate("""([c,t])=>{const h=document.querySelector(`#catlist li[data-c="${c}"] .drag`),hb=h.getBoundingClientRect(),tr=document.querySelector(`#catlist li[data-c="${t}"]`),y1=tr.getBoundingClientRect().y+4;
+const ev=(type,y)=>h.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:9,pointerType:'touch',isPrimary:true,clientX:hb.x+hb.width/2,clientY:y})),y0=hb.y+hb.height/2;
+ev('pointerdown',y0);for(let k=1;k<=6;k++)ev('pointermove',y0+(y1-y0)*k/6);const li=h.closest('li'),m={lift:li.classList.contains('lifted'),slid:tr.style.translate,sh:getComputedStyle(li).boxShadow};ev('pointerup',y1);m.drop=li.classList.contains('drop');m.ord=[...li.parentNode.children].map(x=>x.dataset.c);return m}""", [c, t])
+    m = tdrag("設備", "器械"); ok(m["lift"] and m["slid"] not in ("", "0px", "0px 0px"), f"手指拖 ≡ 那列浮起來、經過的列滑開 {m}")
+    ok(m["drop"] and m["ord"][3:5] == ["器械", "設備"], f"放開先滑回空位，動畫跑完才換順序 {m['ord']}"); g.wait_for_timeout(450)
+    ok(order()[3:5] == ["設備", "器械"] and g.locator("#catlist li.lifted, #catlist li[style*=translate]").count() == 0, f"手指拖 ≡ 排序，放下後回到平常樣子 {order()}")
+    g.emulate_media(reduced_motion="reduce"); tdrag("器械", "設備"); ok(order()[3:5] == ["器械", "設備"], f"手機開減少動態效果時照樣排序、不跑動畫 {order()}")
+    g.wait_for_timeout(150); tdrag("設備", "器械"); g.emulate_media(reduced_motion="no-preference"); g.wait_for_timeout(150); ok(order()[3:5] == ["設備", "器械"], f"減少動態效果時再拖回來 {order()}")
     hb = g.locator("#catlist li[data-c='牙模耗材'] .drag").bounding_box(); tb = g.locator("#catlist li[data-c='車針']").bounding_box()
-    g.mouse.move(hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2); g.mouse.down(); g.mouse.move(hb["x"] + hb["width"] / 2, tb["y"] + 4, steps=8); g.mouse.up(); g.wait_for_timeout(250)
+    g.mouse.move(hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2); g.mouse.down(); g.mouse.move(hb["x"] + hb["width"] / 2, tb["y"] + 4, steps=8); g.mouse.up(); g.wait_for_timeout(450)
     ok(order()[:2] == ["牙模耗材", "車針"], f"拖拉 ≡ 排序 {order()}"); shot("16-cats"); noover("設定類別")
     go("stock"); ok(chips() == ["牙模耗材", "車針", "設備"], f"庫存分頁照新順序 {chips()}"); ok(g.locator("#list .cat h3").first.inner_text() == "牙模耗材", "分組也照新順序"); go("settings")
     g.fill("#cat-add [name=name]", "車針"); g.click("#cat-add button"); ok("已經有「車針」" in g.inner_text("#cat-add .err"), "新增類別擋同名")

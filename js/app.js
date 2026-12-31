@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.9.2', APP_DATE = '2026-12-31', APP_TIME = '15:00'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.10.0', APP_DATE = '2026-12-31', APP_TIME = '20:27'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -242,9 +242,8 @@ ${vCats()}
 /* ---------- 類別 ---------- */
 function vCats() {
   const l = allCats(), n = c => D.goods.filter(i => catOf(i) === c).length;
-  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">拖右邊的 ≡ 或按箭頭調整順序，庫存分頁、選單和 Excel 都照這個順序。改名時底下的品項會一起改。</p>
-<ul class="catlist" id="catlist">${l.map((c, k) => `<li data-c="${esc(c)}"><span class="cn"><b>${esc(c)}</b><span class="small muted">${n(c)} 項</span></span><span class="ops">
-<button class="btn sm ar" data-act="cat-move" data-c="${esc(c)}" data-d="-1" aria-label="${esc(c)} 往上"${k ? '' : ' disabled'}>↑</button><button class="btn sm ar" data-act="cat-move" data-c="${esc(c)}" data-d="1" aria-label="${esc(c)} 往下"${k < l.length - 1 ? '' : ' disabled'}>↓</button>
+  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">拖右邊的 ≡ 調整順序，庫存分頁、選單和 Excel 都照這個順序。改名時底下的品項會一起改。</p>
+<ul class="catlist" id="catlist">${l.map(c => `<li data-c="${esc(c)}"><span class="cn"><b>${esc(c)}</b><span class="small muted">${n(c)} 項</span></span><span class="ops">
 ${c === M.OTHER ? '<span class="small muted fx">固定</span>' : `<button class="btn sm" data-act="cat-ren" data-c="${esc(c)}">改名</button><button class="btn sm" data-act="cat-del" data-c="${esc(c)}">刪除</button>`}<span class="drag" role="presentation" title="拖拉排序">≡</span></span></li>`).join('')}</ul>
 <form id="cat-add" style="margin-top:12px"><div class="row"><input name="name" class="grow" placeholder="新類別的名稱" maxlength="20" autocomplete="off" aria-label="新類別的名稱"><button class="btn">新增</button></div><p class="err" hidden></p></form></section>`;
 }
@@ -256,21 +255,38 @@ async function moveCat(from, to, list) {
   await saveCats(list); if (ui.cat === from) ui.cat = list.includes(to) ? to : '';
   return catUndo(old, items);
 }
+// 拖 ≡ 排序：那列浮起來跟著手指走，其他列滑開讓位，放開時滑回空位再真的換順序。拖的時候不動 DOM，只用 translate，手機也順
 let drag = null;
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 document.addEventListener('pointerdown', e => {
-  const h = e.target.closest?.('#catlist .drag'); if (!h) return;
-  e.preventDefault(); const li = h.closest('li'); drag = { li, ul: li.parentNode, id: e.pointerId }; li.classList.add('dragging'); try { h.setPointerCapture(e.pointerId); } catch {}
+  const h = e.target.closest?.('#catlist .drag'); if (!h || drag) return;
+  e.preventDefault(); const li = h.closest('li'), ul = li.parentNode, rows = [...ul.children], others = rows.filter(r => r !== li);
+  const box = li.getBoundingClientRect(), top = ul.getBoundingClientRect().top - box.top, bot = ul.getBoundingClientRect().bottom - box.bottom;
+  drag = { li, ul, id: e.pointerId, y: e.clientY, dy: 0, min: Math.min(0, top), max: Math.max(0, bot), from: rows.indexOf(li), to: rows.indexOf(li), h: li.offsetHeight, mid: box.top + box.height / 2,
+    others, mids: others.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; }), hs: others.map(r => r.offsetHeight) };
+  ul.classList.add('sorting'); li.classList.add('lifted'); try { h.setPointerCapture(e.pointerId); } catch {}
 });
 document.addEventListener('pointermove', e => {
-  if (!drag || e.pointerId !== drag.id || !drag.li.isConnected) return;
-  const after = [...drag.ul.children].find(r => r !== drag.li && e.clientY < r.getBoundingClientRect().top + r.offsetHeight / 2);
-  if ((after || null) !== drag.li.nextElementSibling) drag.ul.insertBefore(drag.li, after || null);
+  if (!drag || drag.done || e.pointerId !== drag.id || !drag.li.isConnected) return;
+  const d = drag; d.dy = Math.max(d.min, Math.min(d.max, e.clientY - d.y)); d.li.style.translate = `0 ${d.dy}px`;
+  const at = d.mid + d.dy; d.to = d.mids.filter(m => m < at).length; // 在其他列裡排第幾
+  d.others.forEach((r, m) => { r.style.translate = m < d.from && m >= d.to ? `0 ${d.h}px` : m >= d.from && m < d.to ? `0 ${-d.h}px` : ''; });
 });
 const dragEnd = e => {
-  if (!drag || e.pointerId !== drag.id) return;
-  const { li, ul } = drag; drag = null; li.classList.remove('dragging'); if (stale) setTimeout(softRender); if (!li.isConnected) return;
-  const l = [...ul.children].map(x => x.dataset.c);
-  if (l.join('\n') !== allCats().join('\n')) run(async () => { await saveCats(l); toast('已調整類別順序'); });
+  if (!drag || drag.done || e.pointerId !== drag.id) return;
+  const d = drag; d.done = true; if (e.type === 'pointercancel') d.to = d.from; // 被系統手勢打斷就放回原位
+  const sum = (a, b) => d.hs.slice(a, b).reduce((x, y) => x + y, 0), y = d.to < d.from ? -sum(d.to, d.from) : sum(d.from, d.to);
+  if (e.type === 'pointercancel') d.others.forEach(r => r.style.translate = '');
+  const fin = () => {
+    if (drag !== d) return; drag = null; const { li, ul } = d; ul.classList.remove('sorting'); li.classList.remove('lifted', 'drop'); [li, ...d.others].forEach(r => r.style.translate = '');
+    if (li.isConnected && d.to !== d.from) ul.insertBefore(li, d.others[d.to] || null);
+    if (stale) setTimeout(softRender); if (!li.isConnected) return;
+    const l = [...ul.children].map(x => x.dataset.c);
+    if (l.join('\n') !== allCats().join('\n')) run(async () => { await saveCats(l); toast('已調整類別順序'); });
+  };
+  d.li.classList.add('drop'); d.li.style.translate = `0 ${y}px`;
+  if (still()) return fin();
+  d.li.addEventListener('transitionend', ev => /^(translate|scale)$/.test(ev.propertyName) && fin()); setTimeout(fin, 300);
 };
 document.addEventListener('pointerup', dragEnd); document.addEventListener('pointercancel', dragEnd);
 
@@ -721,7 +737,6 @@ const acts = {
   async 'copy-buy'() { const t = $('#buy-text'); try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); } toast('已複製，直接貼上就可以'); },
   'share-buy': () => { navigator.share({ text: $('#buy-text').value }).catch(() => {}); },
   'cat-edit': () => { ui.toCats = true; if (tab() === 'settings') render(); else location.hash = 'settings'; },
-  async 'cat-move'(d) { const l = allCats(), k = l.indexOf(d.c), j = k + +d.d; if (k < 0 || j < 0 || j >= l.length) return; [l[k], l[j]] = [l[j], l[k]]; await saveCats(l); ($(`#catlist button[data-act="cat-move"][data-d="${d.d}"][data-c="${CSS.escape(d.c)}"]:not(:disabled)`) || $(`#catlist button[data-c="${CSS.escape(d.c)}"]:not(:disabled)`))?.focus(); },
   'cat-ren': d => show('類別改名', `<form id="cat-ren" data-c="${esc(d.c)}" style="display:grid;gap:14px"><label class="f"><span>新的名稱</span><input name="name" value="${esc(d.c)}" maxlength="20" autocomplete="off"></label><p class="muted small">「${esc(d.c)}」底下的 ${D.goods.filter(i => catOf(i) === d.c).length} 個品項會一起改。</p><p class="err" hidden></p><button class="btn main">改名</button></form>`, '[name=name]'),
   async 'cat-del'(d) {
     const n = D.goods.filter(i => catOf(i) === d.c).length, rest = allCats().filter(c => c !== d.c);
