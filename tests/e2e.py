@@ -6,13 +6,31 @@ import openpyxl
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(tempfile.mkdtemp()); OUT.mkdir(exist_ok=True)
 KIND = os.environ.get("BROWSER", "chromium")
-NOCFG = b"window.FIREBASE_CONFIG=null;"  # 這裡只測訪客模式，不連真的 Firebase；登入同步在 tests/firebase 用模擬器測
+SWAP = {"/js/firebase-config.js": b"window.FIREBASE_CONFIG=null;"}  # 測試時換掉的檔案。這裡主要測訪客模式，不連真的 Firebase；登入同步在 tests/firebase 用模擬器測
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
-        if self.path.split('?')[0].endswith('/js/firebase-config.js'):
-            self.send_response(200); self.send_header('Content-Type', 'text/javascript'); self.send_header('Content-Length', str(len(NOCFG))); self.end_headers(); self.wfile.write(NOCFG); return
-        super().do_GET()
+        body = SWAP.get(self.path.split('?')[0])
+        if body is None: return super().do_GET()
+        self.send_response(200); self.send_header('Content-Type', 'text/javascript'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+# 假的雲端：只夠測設定頁帳號方塊的按鈕。net＝連線通不通，wait＝重新連線卡住，dead＝怎麼連都連不上，hold＝上傳卡住，fail＝接下來幾次上傳的錯誤，put＝別台寫進來的
+FAKE = """window.FIREBASE_CONFIG={};(()=>{
+const ts=ms=>({toMillis:()=>ms}),F=window.F={net:true,wait:false,dead:false,hold:false,fail:[],writes:0,docs:{},subs:[],free:[]},col=p=>F.docs[p]||={},stuck=()=>new Promise(ok=>F.free.push(ok));
+F.go=()=>F.free.splice(0).forEach(f=>f());
+F.send=s=>F.net&&setTimeout(()=>{if(!F.net||!F.subs.includes(s))return;const l=Object.entries(col(s.p)).filter(([id,d])=>d.updatedAt.toMillis()>=s.from&&s.seen[id]!==d);l.forEach(([id,d])=>s.seen[id]=d);
+ s.ok({size:l.length,metadata:{fromCache:false},docChanges:()=>l.map(([id,d])=>({type:'added',doc:{id,metadata:{hasPendingWrites:false},data:()=>d}}))})},30);
+F.put=(p,id,d)=>{col(p)[id]={...d,updatedAt:ts(Date.now())};F.subs.filter(s=>s.p===p).forEach(F.send)};
+const fs={collection:p=>({doc:id=>({p,id}),where:(f,o,t)=>({onSnapshot:(opt,ok)=>{const s={p,from:t.toMillis(),ok,seen:{}};F.subs.push(s);F.send(s);return()=>{F.subs=F.subs.filter(x=>x!==s)}}})}),
+ disableNetwork:async()=>{F.net=false},enableNetwork:async()=>{if(F.wait)await stuck();F.net=!F.dead;F.subs.forEach(F.send)},
+ runTransaction:async fn=>{const w=[],r=await fn({get:async d=>{const v=col(d.p)[d.id];return{exists:!!v,data:()=>v}},set:(d,v)=>w.push([d,v])});if(F.hold)await stuck();const e=F.fail.shift();if(e)throw Object.assign(new Error(e),{code:e});w.forEach(([d,v])=>{F.writes++;F.put(d.p,d.id,v)});return r}};
+const au={onAuthStateChanged:f=>setTimeout(()=>f({uid:'u1',email:'Me@example.com'})),signOut:async()=>{}};
+window.firebase={initializeApp(){},auth:()=>au,firestore:Object.assign(()=>fs,{Timestamp:{fromMillis:ts},FieldValue:{serverTimestamp:()=>0}})}})();"""
+# 分享選單和剪貼簿也換成假的，記下拿到什麼
+STUB = """window.got=[];window.coarse=true;window.shareErr='';window.noclip=false;
+Object.defineProperty(navigator,'share',{configurable:true,value:async d=>{got.push(d);if(shareErr)throw new DOMException('x',shareErr)}});
+Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async t=>{if(noclip)throw new Error('x');got.push(t)}}});
+{const mm=matchMedia.bind(window);window.matchMedia=q=>q==='(pointer:coarse)'?{matches:coarse}:mm(q)}"""
+VER = "{}（{} 上架）".format(*(x if "-" not in x else "/".join(str(int(k)) for k in x.split("-")) for x in re.search(r"APP_VERSION = '([^']+)', APP_DATE = '([^']+)'", (ROOT / "js/app.js").read_text()).groups()))
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{srv.server_port}/"
@@ -286,8 +304,45 @@ with sync_playwright() as p:
     r = g.evaluate("""async()=>{const m=await import('./js/model.js'),ym=m.today().slice(0,7),nx=m.addMonths(ym,1),s=m.stats([{id:'a'}],[{id:'1',itemId:'a',type:'in',date:ym+'-05',qty:1,price:100},{id:'2',itemId:'a',type:'in',date:nx+'-10',qty:1,price:900},{id:'3',itemId:'a',type:'out',date:ym+'-06',qty:2},{id:'4',itemId:'a',type:'out',date:ym+'-06',qty:5,use:'賣出',sale:300}],ym,ym);return [s.spend,s.usedTotal,s.sold,s.used,s.sales]}"""); ok(r == [100, 2, 5, [["a", 2]], 300], f"統計期間和賣出 {r}")
     cf = [str(x.sqref) for x in openpyxl.load_workbook(exp)["膠牙庫存"].conditional_formatting]; ok(cf == ["F2:F65"], f"Excel 兩廠牙位都有上色 {cf}")
 
-    # app 開著跨日：日期跟著換成今天（時間要寫時區，GitHub 的機器是 UTC）
+    # 版本號和上架日期：設定頁、換成新版後第一次打開、檢查更新、有新版本
+    fresh(); ok(g.inner_text("#toast") == "", "第一次用不會說已更新"); go("settings"); ok(f"版本 {VER}" in g.inner_text("#view"), f"設定寫出版本號和上架日期 {VER}")
+    g.evaluate("localStorage.setItem('dm-ver','1.7.1')"); g.reload(); wait_txt(f"已更新到 {VER}"); ok(True, "換成新版後第一次打開，說現在是哪一版"); shot("43-updated"); g.reload(); g.wait_for_selector("#tabs a"); g.wait_for_timeout(200); ok(g.inner_text("#toast") == "", "只說一次")
+    g.evaluate("localStorage.removeItem('dm-ver');localStorage.setItem('dm-mode','guest')"); g.reload(); wait_txt(f"已更新到 {VER}"); ok(True, "從 1.7.1 以前更新上來也會說")
+    if KIND == "chromium":
+        g.evaluate("navigator.serviceWorker.ready.then(()=>1)"); g.wait_for_timeout(500); g.reload(); go("settings"); act("update"); wait_txt(f"已經是最新版 {VER}"); ok(True, "檢查更新，寫出目前是哪一版"); calm()
+        SWAP["/sw.js"] = (re.sub(r"const INFO = .*", 'const INFO = {"version": "9.9.9", "date": "2027-01-03"};', re.sub(r"const CACHE = .*", "const CACHE = 'dental-materials-next';", (ROOT / "sw.js").read_text())) + "self.addEventListener('install',e=>e.waitUntil(new Promise(r=>setTimeout(r,900))));").encode()
+        act("update"); wait_txt("找到新版本 9.9.9（2027/1/3 上架），下載好會通知你"); ok(True, "找到新版本時寫出版本號和上架日期"); g.wait_for_selector("#toast >> text=有新版本 9.9.9（2027/1/3 上架）"); t = g.inner_text("#view")
+        ok(f"版本 {VER}" in t and "有新版本 9.9.9（2027/1/3 上架）" in t and "重新整理，換成新版" in t, "設定同時寫出現在和新的那一版"); ok(g.locator("#tabs .dot.new").bounding_box()["width"] < 12, "設定上的新版本圓點是小圓點"); calm(); g.evaluate("scrollTo(0,99999)"); shot("44-newver"); noover("有新版本"); SWAP.pop("/sw.js")
+
+    # 帳號方塊：手動同步
     tw = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+    c = b.new_context(**dev, service_workers="block"); c.route("**/js/firebase-config.js", lambda r: r.fulfill(content_type="text/javascript", body=FAKE)); c.add_init_script(STUB)
+    g = c.new_page(); g.set_default_timeout(6000); g.on("pageerror", lambda e: errs.append(str(e))); g.clock.install(time=tw(2026, 12, 31, 12, 0)); g.goto(URL + "#settings")
+    syn = lambda: g.inner_text("#view [data-act=sync]"); line = lambda: g.inner_text("#sync-line"); names = lambda: g.evaluate("import('./js/store.js').then(s=>s.state.items.map(i=>i.name))"); done = lambda: (wait_txt("同步好了"), calm(), syn() == "手動同步" and line() == "已經全部同步")[2]
+    far = lambda k, name: g.evaluate("([k,n])=>F.put('dental/u1/items',k,{id:k,code:'D-00'+k,name:n,cat:'車針',opening:3,safe:null,note:'',at:Date.now(),createdAt:Date.now()})", [k, name])
+    synced = lambda: g.wait_for_function("document.querySelector('#sync-line')?.textContent==='已經全部同步'"); mine = lambda k, name: (g.evaluate(PUT, {"items": [item(k, name)]}), g.wait_for_timeout(150))
+    synced(); ok(g.eval_on_selector_all("#view section:first-of-type .btn", "l=>l.map(b=>b.textContent)") == ["手動同步", "分享網址", "登出"], "帳號方塊有手動同步、分享網址"); shot("45-account"); noover("帳號方塊")
+    g.evaluate("()=>{F.net=false;F.wait=true}"); far("1", "別台記的"); g.wait_for_timeout(300); ok(names() == [] and line() == "已經全部同步", "連線斷了，自己不會發現")
+    act("sync"); g.click("[data-act=sync]", force=True); ok(syn() == "同步中…" and line() == "正在連線…", "按手動同步會顯示同步中"); shot("46-syncing"); act("sign-out"); ok("登出" in g.inner_text("#sheet"), "同步的時候別的按鈕照樣能按"); g.click("#sheet .x")
+    g.evaluate("()=>{F.wait=false;F.go()}"); ok(done() and names() == ["別台記的"], "手動同步會重新連線，抓到別台改的"); far("2", "又記一個"); g.wait_for_timeout(300); ok(names() == ["別台記的", "又記一個"], "之後照樣自動同步")
+    g.evaluate("()=>{F.hold=true;F.writes=0}"); mine("5", "剛記的"); ok("1 筆還沒上傳" in line(), "還在上傳"); act("sync"); g.wait_for_timeout(250); g.evaluate("()=>{F.hold=false;F.go()}"); ok(done() and g.evaluate("F.writes") == 1, "傳到一半按手動同步，不會傳兩次")
+    g.evaluate("()=>{F.hold=true;F.writes=0}"); mine("6", "又記的"); act("sync"); g.wait_for_timeout(250); g.evaluate("()=>{F.hold=false;F.fail=['deadline-exceeded'];F.go()}"); ok(done() and g.evaluate("F.writes") == 1, "舊連線傳失敗，馬上用新連線再傳")
+    g.evaluate("()=>{F.fail=['resource-exhausted']}"); mine("7", "用量滿了"); ok("今天的免費雲端用量用完了" in line() and g.locator("#tabs .dot.bad").count() == 1, "上傳出錯會寫原因"); act("sync"); ok(done() and g.locator("#tabs .dot.bad").count() == 0, "出錯時按手動同步，不用等就再試一次")
+    g.evaluate("()=>{F.fail=['permission-denied','permission-denied']}"); mine("8", "規則沒發布"); act("sync"); g.wait_for_timeout(400); ok("雲端還不讓這個帳號存取" in seen() and syn() == "手動同步", "還是失敗就說原因"); calm(); act("sync"); ok(done(), "再按一次就好")
+    g.evaluate("()=>{F.dead=true}"); act("sync"); g.wait_for_timeout(300); ok(syn() == "同步中…", "連不上時先等"); g.clock.fast_forward(16000); wait_txt("還沒同步完"); ok(syn() == "手動同步", "15 秒連不上就說還沒同步完，不會一直轉"); calm(); g.evaluate("()=>{F.dead=false}"); act("sync"); ok(done(), "連得上之後再按就好")
+    g.evaluate("Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false})"); act("sync"); g.wait_for_timeout(200); ok("現在沒有網路" in seen() and syn() == "手動同步", "沒有網路會說"); g.evaluate("delete navigator.onLine"); calm()
+    g.focus("[data-act=sync]"); g.keyboard.press("Enter"); wait_txt("同步好了"); ok(g.evaluate("document.activeElement.dataset.act") == "sync", "用鍵盤按，做完焦點還在按鈕上"); calm()
+
+    # 帳號方塊：分享網址
+    link = URL + "?openExternalBrowser=1"; got = lambda: g.evaluate("got.splice(0)"); act("share-url"); g.wait_for_timeout(100); ok(got() == [{"title": "牙材管理", "url": link}] and seen() == "", "手機按分享網址會開分享選單，只給首頁網址")
+    g.evaluate("()=>{shareErr='AbortError'}"); act("share-url"); g.wait_for_timeout(100); ok(len(got()) == 1 and seen() == "" and not g.evaluate("document.querySelector('#sheet').open"), "自己關掉分享選單就不做事")
+    g.evaluate("()=>{shareErr='NotAllowedError'}"); act("share-url"); wait_txt("已複製網址"); ok(got()[1:] == [link], "分享選單開不了就改成複製"); calm()
+    g.evaluate("()=>{shareErr='';coarse=false}"); act("share-url"); wait_txt("已複製網址"); ok(got() == [link], "電腦按了直接複製"); calm()
+    g.evaluate("()=>{noclip=true}"); act("share-url"); ok(g.input_value("#share-box") == link and g.evaluate("(()=>{const i=document.querySelector('#share-box');return i.selectionEnd-i.selectionStart===i.value.length})()"), "不能複製就列出網址、先選好"); shot("47-share-box"); act("close")
+    g.set_viewport_size({"width": 340, "height": 664}); noover("小手機帳號方塊"); g.set_viewport_size({"width": 390, "height": 664})
+    g.evaluate("localStorage.setItem('dm-mode','guest')"); g.goto(link + "#settings"); g.wait_for_selector("[data-act=to-login]"); ok(g.locator("[data-act=share-url]").is_visible() and g.locator("[data-act=sync]").count() == 0, "沒登入也能分享網址，沒有手動同步"); shot("48-guest"); noover("沒登入的帳號方塊"); act("share-url"); g.wait_for_timeout(100); ok(got() == [{"title": "牙材管理", "url": link}], "用分享來的網址打開，再分享也一樣")
+
+    # app 開著跨日：日期跟著換成今天（時間要寫時區，GitHub 的機器是 UTC）
     fresh(tw(2026, 12, 30, 20, 0)); go("teeth"); act("tmode", "[data-v=in]"); tap(36); ok(g.input_value("#cart [name=date]") == "2026-12-30", "當天的日期"); g.clock.set_system_time(tw(2027, 1, 2, 9, 0)); g.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); g.wait_for_timeout(200)
     ok(g.input_value("#cart [name=date]") == "2027-01-02" and "O36 × 1" in g.inner_text("#cart"), "隔天回來，日期換成今天、點好的還在"); g.click("#cart button.main"); g.wait_for_timeout(200); ok([t["date"] for t in txs()] == ["2027-01-02"], "存進去的是今天")
     ok(not errs, "沒有程式錯誤 " + "; ".join(errs[:3])); b.close()

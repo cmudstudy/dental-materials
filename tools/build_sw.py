@@ -1,25 +1,33 @@
 #!/usr/bin/env python3
-"""依檔案內容重產 sw.js（離線快取清單與版本）。改了任何網站檔案後都要跑一次。
+"""依檔案內容重產 sw.js（離線快取清單、版本號和上架日期）。改了任何網站檔案後都要跑一次。
+版本號讀 js/app.js 的 APP_VERSION；上架日期 APP_DATE 不用自己改，網站檔案有變動時會自動填成今天（台灣時間）。
 用法：python3 tools/build_sw.py [--check]"""
-import hashlib, json, pathlib, sys
+import datetime, hashlib, json, pathlib, re, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FILES = ["index.html", "manifest.webmanifest"] + sorted(
     str(p.relative_to(ROOT)) for d in ("css", "js", "icons", "vendor") for p in (ROOT / d).rglob("*") if p.is_file() and p.suffix != ".txt")
-h = hashlib.sha256()
-for f in FILES:
-    h.update(f.encode()); h.update((ROOT / f).read_bytes())
-SW = f"""// 由 tools/build_sw.py 產生，不要手改
+APP, OUT, VER = ROOT / "js/app.js", ROOT / "sw.js", re.compile(r"APP_VERSION = '([^']+)', APP_DATE = '([^']+)'")
+def build():
+    h = hashlib.sha256()
+    for f in FILES:
+        h.update(f.encode()); h.update((ROOT / f).read_bytes())
+    info = dict(zip(("version", "date"), VER.search(APP.read_text()).groups()))
+    return f"""// 由 tools/build_sw.py 產生，不要手改
 const CACHE = 'dental-materials-{h.hexdigest()[:12]}';
+const INFO = {json.dumps(info)};
 const FILES = {json.dumps(["./"] + FILES)};
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, {{ cache: 'reload' }})))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('dental-materials-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener('message', e => {{ if (e.data === 'version') e.ports[0]?.postMessage(INFO); }}); // 舊版的頁面問新版是第幾版、哪天上架
 self.addEventListener('fetch', e => {{
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(caches.open(CACHE).then(c => c.match(e.request, {{ ignoreSearch: true }})).then(r => r || fetch(e.request)));
 }});
 """
-out = ROOT / "sw.js"
+same = OUT.exists() and OUT.read_text() == build()
 if "--check" in sys.argv:
-    ok = out.exists() and out.read_text() == SW
-    print("sw.js 是最新的" if ok else "sw.js 過期了，請跑 python3 tools/build_sw.py"); sys.exit(not ok)
-out.write_text(SW); print("已更新 sw.js，快取", len(FILES), "個檔案")
+    print("sw.js 是最新的" if same else "sw.js 過期了，請跑 python3 tools/build_sw.py"); sys.exit(not same)
+if not same:
+    today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).date()
+    APP.write_text(VER.sub(lambda m: f"APP_VERSION = '{m[1]}', APP_DATE = '{today}'", APP.read_text())); OUT.write_text(build())
+print("已更新 sw.js" if not same else "沒有變動", "，".join(VER.search(APP.read_text()).groups()), "快取", len(FILES), "個檔案")

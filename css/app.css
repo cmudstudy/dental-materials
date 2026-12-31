@@ -55,7 +55,7 @@ section{margin-top:26px}
 .btn.main{background:var(--main);border-color:var(--main);color:var(--on-main)}
 .btn.danger{color:var(--out-ink);border-color:currentColor}
 .btn.sm{min-height:38px;padding:5px 12px;font-size:.9rem;border-radius:9px}
-.btn:disabled{opacity:.5;cursor:default}
+.btn:disabled,.btn[aria-disabled=true]{opacity:.5;cursor:default}
 .link{color:var(--main);font-weight:600;text-decoration:underline;text-underline-offset:3px;min-height:32px}
 .row{display:flex;gap:10px;flex-wrap:wrap}.row>.grow{flex:1 1 0;min-width:0}
 input:not([type=radio]):not([type=checkbox]):not([type=file]),select,textarea{width:100%;min-height:46px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
@@ -170,7 +170,7 @@ details summary{cursor:pointer;font-weight:600;color:var(--main);padding:8px 0}
 .gated #tabs,.gated #fab{display:none}.gated #view{margin:0 auto;max-width:440px}
 .gate{min-height:78dvh;display:flex;flex-direction:column;justify-content:center;gap:12px;text-align:center}.gate img{margin:0 auto 6px;border-radius:20px}.gate p{color:var(--muted)}.gate p b{color:var(--ink);font-size:1.15rem}.gate .err{color:var(--out-ink)}
 #tabs a{position:relative}.dot{position:absolute;top:7px;left:calc(50% + 11px);width:9px;height:9px;border-radius:50%;background:var(--out)}
-.dot.new{background:var(--main)}
+.dot.new{background:var(--main);padding:0;border:0} /* .new 是「建立品項」的外框，這裡要蓋掉它的留白 */
 .seg .dot{left:auto;right:10px;top:50%;margin-top:-4.5px}
 
 /* 對話框 */

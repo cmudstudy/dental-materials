@@ -5,13 +5,15 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8.0', APP_DATE = '2026-12-31'; // APP_DATE 是上架日期，跑 tools/build_sw.py 會自動填
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
 const nf = n => M.round(n).toLocaleString('en-US');
 const WD = '日一二三四五六';
 const dayLabel = s => { const [y, m, d] = s.split('-').map(Number); const w = WD[new Date(y, m - 1, d).getDay()]; return `${y === new Date().getFullYear() ? '' : y + '/'}${m}/${d}（${w}）`; };
+const verText = (v = { version: APP_VERSION, date: APP_DATE }) => `${v.version}（${v.date.split('-').map(Number).join('/')} 上架）`;
+const newText = v => '新版本' + (v.version ? ' ' + verText(v) : ''); // 問不到是第幾版就不寫
 const sheet = $('#sheet'), view = $('#view');
 
 /* ---------- 衍生資料 ---------- */
@@ -234,7 +236,7 @@ ${vCats()}
 <section class="panel pad"><h2 style="margin-bottom:8px">外觀</h2><div class="seg" role="group" aria-label="外觀" style="max-width:360px">${[['', '跟系統'], ['light', '淺色'], ['dark', '深色']].map(([k, n]) => `<button data-act="theme" data-v="${k}" aria-pressed="${th === k}">${n}</button>`).join('')}</div></section>
 <section class="panel pad"><h2>裝到手機</h2><p class="muted small" style="margin-top:4px">${matchMedia('(display-mode: standalone)').matches ? '已經用 app 的方式開啟。' : 'iPhone：用 Safari 開啟，按分享，選「加入主畫面」。Android：用 Chrome 開啟，按右上選單，選「安裝應用程式」。沒有網路也能用。iPhone 的主畫面版和 Safari 是分開的，安裝後要在主畫面版再登入一次；沒登入的話，請先安裝再開始記。'}</p>${ui.install ? '<button class="btn" style="margin-top:10px" data-act="install">安裝到這台裝置</button>' : ''}</section>
 <section class="panel pad"><h2>清除資料</h2><p class="muted small" style="margin:4px 0 12px">刪掉${acct ? '帳號裡' : '這台裝置上'}的 ${D.goods.length} 個品項、${D.txs.length} 筆紀錄。</p><button class="btn danger" data-act="wipe">清除全部資料</button></section>
-<p class="muted small" style="margin-top:20px">版本 ${APP_VERSION}　<button class="link" data-act="update">${ui.newVer ? '重新整理，換成新版' : '檢查更新'}</button></p>`;
+<p class="muted small" style="margin-top:20px">版本 ${verText()}　${ui.newVer ? `<br>有${esc(newText(ui.newVer))}　` : ''}<button class="link" data-act="update">${ui.newVer ? '重新整理，換成新版' : '檢查更新'}</button></p>`;
 }
 
 /* ---------- 類別 ---------- */
@@ -290,14 +292,44 @@ function vGate() {
 const setGate = (st, o = {}) => { gate = { st, ...o }; close(); render(); };
 function vAccount() {
   if (!CFG) return '';
-  if (!acct) return `<section class="panel pad" style="margin-top:0"><h2>帳號</h2><p class="muted small" style="margin:4px 0 12px">現在沒有登入，資料只存在這台裝置。登入後手機和電腦會看到同一份。</p><button class="btn main" data-act="to-login">用 Google 帳號登入</button></section>`;
-  return `<section class="panel pad" style="margin-top:0"><h2>帳號</h2><p style="margin:4px 0">${esc(acct.email)}</p><p class="small" id="sync-line">${syncLine()}</p><div class="row" style="margin-top:12px"><button class="btn" data-act="sign-out">登出</button>${guestInfo?.items || guestInfo?.txs ? '<button class="btn" data-act="move-ask">搬這台裝置的舊紀錄</button>' : ''}</div></section>`;
+  const share = '<button class="btn" data-act="share-url">分享網址</button>';
+  if (!acct) return `<section class="panel pad" style="margin-top:0"><h2>帳號</h2><p class="muted small" style="margin:4px 0 12px">現在沒有登入，資料只存在這台裝置。登入後手機和電腦會看到同一份。</p><div class="row"><button class="btn main" data-act="to-login">用 Google 帳號登入</button>${share}</div></section>`;
+  return `<section class="panel pad" style="margin-top:0"><h2>帳號</h2><p style="margin:4px 0">${esc(acct.email)}</p><p class="small" id="sync-line">${syncLine()}</p><div class="row" style="margin-top:12px"><button class="btn" data-act="sync" aria-disabled="${syncing}">${syncText()}</button>${share}<button class="btn" data-act="sign-out">登出</button>${guestInfo?.items || guestInfo?.txs ? '<button class="btn" data-act="move-ask">搬這台裝置的舊紀錄</button>' : ''}</div></section>`;
 }
 function syncLine() {
   const s = Cloud.status(), p = s.pending ? `有 ${s.pending} 筆還沒上傳` : '';
   if (s.err) return `<span class="err">${esc(s.err)}${p ? '，' + p : ''}</span>`;
   if (!s.online) return `沒有網路，${p ? p + '，' : ''}連上後會自動同步`;
   return p ? `正在上傳，${p}` : s.ready ? '已經全部同步' : '正在連線…';
+}
+// 手動同步：做完、沒網路、出錯都要說一聲
+let syncing = false;
+const syncText = () => syncing ? '同步中…' : '手動同步';
+function drawSync() {
+  const l = $('#sync-line'), b = $('#view [data-act=sync]'); if (!l || !b) return;
+  l.innerHTML = syncLine(); b.textContent = syncText(); b.setAttribute('aria-disabled', syncing);
+}
+async function syncNow() {
+  if (syncing) return;
+  const key = document.activeElement?.dataset.act === 'sync'; syncing = true; drawSync();
+  let ok = false; try { ok = sdkUp && await Cloud.sync(); } catch (e) { console.error(e); }
+  syncing = false; if (!acct || gate) return; // 等的時候登出了
+  drawSync(); const s = Cloud.status();
+  if (key && document.activeElement === document.body) $('#view [data-act=sync]')?.focus({ preventScroll: true }); // 同步進來會重畫整頁，用鍵盤的人焦點放回按鈕
+  if (ok) toast('同步好了，已經是最新的');
+  else if (!s.online) toast('現在沒有網路，連上後會自動同步');
+  else if (!sdkUp) toast('登入元件還沒載好，重新整理再試一次', ['重新整理', () => location.reload()]);
+  else toast(s.err || '還沒同步完，可能是網路不穩，會自動再試');
+}
+// 分享網址：手機開系統的分享選單，電腦直接複製，都不行就把網址列出來。只給首頁網址，不帶任何資料。
+// openExternalBrowser=1 是 LINE 的參數：從 LINE 點開會直接用 Safari 或 Chrome 開（LINE 裡面不能用 Google 登入），別的地方打開沒有影響。
+async function shareURL() {
+  const url = new URL('./?openExternalBrowser=1', location.href).href;
+  if (navigator.share && matchMedia('(pointer:coarse)').matches) {
+    try { return await navigator.share({ title: '牙材管理', url }); } catch (e) { if (e.name === 'AbortError') return; } // AbortError：自己關掉分享選單
+  }
+  try { await navigator.clipboard.writeText(url); toast('已複製網址，直接貼上就可以'); }
+  catch { show('分享網址', `<p>這裡不能自動複製，選取下面的網址再複製。</p><textarea id="share-box" readonly rows="3" aria-label="網址">${esc(url)}</textarea>`); $('#share-box').select(); }
 }
 const uidDB = uid => Store.GUEST + '-' + uid;
 async function peekGuest() {
@@ -316,7 +348,7 @@ const hooks = {
     if (!acct) await useAccount(u);
     if (me === userTurn) Cloud.start();
   },
-  status() { const l = $('#sync-line'); if (l) l.innerHTML = syncLine(); const d = !!Cloud.status().err !== !!$('#tabs .dot.bad'); if (d && !gate && !sheet.open) softRender(); },
+  status() { drawSync(); const d = !!Cloud.status().err !== !!$('#tabs .dot.bad'); if (d && !gate && !sheet.open) softRender(); },
   ready() { softRender(); if (guestInfo && (guestInfo.items || guestInfo.txs) && ls.get('dm-moved:' + acct.uid) !== guestInfo.sig && !sheet.open) acts['move-ask'](); },
 };
 async function connect() {
@@ -695,6 +727,7 @@ const acts = {
   reload: () => location.reload(), update: () => { checkUpdate(); },
   'sign-in': () => { Cloud.signIn().then(m => { if (m) setGate('out', { msg: m }); }).catch(e => { console.error(e); setGate('out', { msg: '登入沒有成功，請再試一次。' }); }); },
   guest: () => { ls.set('dm-mode', 'guest'); location.reload(); }, 'to-login': () => { ls.del('dm-mode'); location.reload(); },
+  sync: () => { syncNow(); }, 'share-url': () => { shareURL(); }, // 不等它做完，這段時間別的按鈕照樣能按
   'sign-out': () => { const n = Cloud.status().pending; show('登出', `<p>${n ? `<b class="neg">還有 ${n} 筆沒有上傳，現在登出會不見。</b>請先連上網路，等設定頁顯示「已經全部同步」再登出。` : '這台裝置上的資料會清掉，雲端的還在，再登入就會回來。'}</p><div class="row"><button class="btn ${n ? 'danger' : 'main'} grow" data-act="sign-out-go">${n ? '還是要登出' : '登出'}</button><button class="btn grow" data-act="close">取消</button></div>`); },
   async 'sign-out-go'() { const had = Store.isAccount(); userTurn = Infinity; acct = null; ls.del('dm-mode'); ls.del('dm-user'); await Cloud.signOut(); if (had) await Store.destroy(); location.reload(); },
   'move-ask': () => show('搬進帳號', `<p>這台裝置上有沒登入時記的 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，要搬進 ${esc(acct.email)} 嗎？</p><p class="muted small">帳號裡有同名的品項會合成一項，期初庫存以帳號裡的為準。</p><div class="row"><button class="btn main grow" data-act="move-go">搬進帳號</button><button class="btn grow" data-act="move-no">先不要</button></div>`),
@@ -710,8 +743,11 @@ async function checkUpdate() {
   if (ui.newVer) return location.reload();
   const r = await navigator.serviceWorker?.getRegistration(); if (!r) return location.reload();
   try { await r.update(); } catch { return toast('現在連不到網路，晚點再檢查。'); }
-  toast(r.installing || r.waiting ? '找到新版本，下載好會通知你。' : `已經是最新版 ${APP_VERSION}`);
+  const w = r.installing || r.waiting; if (!w) return toast(`已經是最新版 ${verText()}`);
+  const v = await askVer(w); if (!ui.newVer) toast(`找到${newText(v)}，下載好會通知你。`); // 等回答的時候可能已經下載好、通知過了
 }
+// 問新版的 sw.js 它是第幾版、哪天上架；1.5 秒沒回答就不寫
+const askVer = w => new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data); setTimeout(() => ok({}), 1500); w?.postMessage('version', [c.port2]); });
 document.addEventListener('click', e => {
   if (e.target === sheet) { const r = sheet.getBoundingClientRect(); if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) close(); return; }
   const b = e.target.closest('[data-act]'); if (b && acts[b.dataset.act]) run(acts[b.dataset.act], b.dataset);
@@ -789,5 +825,8 @@ try {
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch(console.error);
-  let once; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !once) { once = 1; ui.newVer = true; softRender(); toast('有新版本', ['重新整理', () => location.reload()]); } });
+  navigator.serviceWorker.addEventListener('controllerchange', async () => { if (!had) return; ui.newVer = await askVer(navigator.serviceWorker.controller); softRender(); toast(`有${newText(ui.newVer)}`, ['重新整理', () => location.reload()]); });
 }
+// 換成新版後第一次打開，說一聲現在是哪一版；第一次用的人不用說
+const ver = ls.get('dm-ver');
+if (ver !== APP_VERSION) { ls.set('dm-ver', APP_VERSION); if (ver || ls.get('dm-mode')) toast(`已更新到 ${verText()}`); }

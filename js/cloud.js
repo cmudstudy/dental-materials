@@ -25,6 +25,24 @@ export function start() {
   for (const c of Store.COLS) listen(c, me);
   push();
 }
+// 手動同步：手機把 app 放到背景再回來，連線常常已經斷了自己還不知道，所以先斷開再重連，重新讀最近的變動，也把還沒傳的傳上去。
+// 全部做完回傳 true；沒網路、出錯或等太久回傳 false（原因看 status()），背景的自動同步照樣繼續。
+export async function sync(ms = 15000) {
+  if (navigator.onLine === false) return false;
+  const who = user, end = Date.now() + ms, nap = t => new Promise(r => setTimeout(r, t));
+  if (who) {
+    stop(); tell();
+    try { await Promise.race([fs.disableNetwork().then(() => fs.enableNetwork()), nap(5000)]); } catch (e) { console.error(e); }
+    if (who === user) start(); // 重連順不順都要接回去，不然自動同步會停掉
+  }
+  while ((!who || who === user) && Date.now() < end) { // 還沒確認完帳號（剛打開）就等它自己連上
+    const s = status();
+    if (s.err || !s.online) return false;
+    if (s.ready && !s.pending) return true;
+    await nap(150);
+  }
+  return false;
+}
 function listen(c, me) {
   const from = Math.max(0, (Store.state.meta['cursor:' + c] || 0) - 5000); // 往回多讀 5 秒，避免同時寫入時漏掉
   const off = col(c).where('updatedAt', '>=', firebase.firestore.Timestamp.fromMillis(from)).onSnapshot({ includeMetadataChanges: true }, s => {
@@ -58,7 +76,7 @@ function fail(e, me, again) {
 // 上傳前先看雲端那份：別台改得比較晚就以它為準，不拿舊的蓋掉（用交易，看和寫之間不會被插隊）
 async function push() {
   if (pushing || !user || !offs.length || navigator.onLine === false) return;
-  pushing = true; const me = turn; let bad = false;
+  pushing = true; const me = turn, who = user; let bad = false;
   try {
     for (let l; me === turn && (l = Store.pending().slice(0, 200)).length;) {
       tell();
@@ -72,7 +90,7 @@ async function push() {
         });
         return late;
       });
-      if (me === turn) {
+      if (who === user) { // 看帳號不看 turn：傳到一半按了手動同步，傳完的照樣算數，不用重傳
         const lose = new Set(lost.map(([c, r]) => c + '|' + r.id));
         await Store.uploaded(l.filter(o => !lose.has(o.k)));
         for (const [c, r] of lost) await Store.applyRemote({ [c]: [r] });
@@ -80,8 +98,9 @@ async function push() {
       err = '';
     }
   } catch (e) {
-    bad = true;
-    if (e?.code === 'unavailable' || navigator.onLine === false) setTimeout(() => { if (me === turn) push(); }, 3000); // 網路還沒接好，等一下再傳
+    bad = me === turn; // 傳到一半重新連線過，失敗的是舊連線，下面馬上再傳一次
+    if (!bad) console.error(e);
+    else if (e?.code === 'unavailable' || navigator.onLine === false) setTimeout(() => { if (me === turn) push(); }, 3000); // 網路還沒接好，等一下再傳
     else fail(e, me, push);
   }
   pushing = false; tell();

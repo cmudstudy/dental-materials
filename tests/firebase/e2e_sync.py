@@ -84,6 +84,13 @@ with sync_playwright() as p:
     go(g, 'settings'); ok(lambda: g.eval_on_selector_all('#catlist li', 'l=>l.map(x=>x.dataset.c).join()') == '車針,牙模耗材,充填耗材,器械,其他,機器', '類別順序和改名同步到另一台')
     ok(lambda: 'cats' in docs(uid, 'prefs').get('main', {}), '類別清單存在雲端的設定裡')
 
+    # 3b. 手動同步：連線斷了自己不知道（用 disableNetwork 模擬），按了就抓到別台改的，之後照樣自動同步
+    go(g, 'stock'); go(h, 'stock'); add(g, 'Bur-C', 5); ok(lambda: qty(h, 'Bur-C') == '5' and synced(g), '兩台一樣'); use = lambda x: x.locator('.items li', has_text='Bur-C').locator('[data-act=use1]').click()
+    sync = lambda x: (go(x, 'settings'), x.click('[data-act=sync]'), ok(lambda: '同步好了' in x.inner_text('#toast') and x.inner_text('#sync-line') == '已經全部同步', '手動同步做完會說'), go(x, 'stock'))
+    g.evaluate("firebase.firestore().disableNetwork()"); use(h); ok(lambda: synced(h), '另一台記了一筆'); g.wait_for_timeout(2500); ok(qty(g, 'Bur-C') == '5', '連線斷掉的那台看不到')
+    sync(g); ok(lambda: qty(g, 'Bur-C') == '4', '手動同步抓到別台記的'); use(h); ok(lambda: qty(g, 'Bur-C') == '3', '手動同步之後照樣自動同步')
+    k = len(docs(uid, 'txs')); use(g); sync(g); ok(lambda: qty(h, 'Bur-C') == '2' and len(docs(uid, 'txs')) == k + 1, '剛記完馬上按手動同步，傳得上去、不會變兩筆')
+
     # 4. 離線
     go(g, 'stock'); go(h, 'stock'); ok(lambda: synced(g) and synced(h), '兩台都同步完成')
     g.evaluate('navigator.serviceWorker.ready.then(()=>1)'); g.wait_for_timeout(1500)
