@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.9.1', APP_DATE = '2026-12-31', APP_TIME = '12:58'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.9.2', APP_DATE = '2026-12-31', APP_TIME = '15:00'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -386,11 +386,21 @@ const close = () => sheet.open && sheet.close();
 // 點到視窗外面不會關（v1.9.1）。只有按「關閉」、電腦按 Esc、Android 返回才關；填過、選過東西還沒存，先問一次
 let dirty = false;
 const EDITS = new Set(['pick', 'unpick', 'create-ok', 'step', 'rt-tooth', 'rt-less']); // 這些按鈕會改到表單內容
-const tryClose = () => { if (dirty && !confirm('還沒儲存，確定關閉？')) return; close(); };
-const touched = e => { if (e.target.closest?.('form') && e.target.id !== 'pq') dirty = true; }; // 搜尋品名不算
+// 還沒存就要關：在原視窗上再蓋一個網站自己的小框（v1.9.2），預設選中「繼續填」，Esc、Android 返回也等於繼續填
+const askEl = $('#ask');
+const tryClose = () => {
+  if (!dirty) return close();
+  askEl.innerHTML = `<h2 id="ask-t">還沒儲存</h2><p>剛剛填的內容還沒存，關掉就不見了。</p><div class="row"><button type="button" class="btn danger grow" data-act="ask-close">不存，關閉</button><button type="button" class="btn main grow" data-act="ask-stay">繼續填</button></div>`;
+  askEl.setAttribute('aria-labelledby', 'ask-t');
+  if (!askEl.open) askEl.showModal();
+  $('[data-act=ask-stay]', askEl).focus();
+};
+askEl.addEventListener('cancel', e => { e.preventDefault(); askEl.close(); });
+// 搜尋品名、只切換消耗／新增／盤點都不算改過（v1.9.2）
+const touched = e => { const t = e.target; if (t.closest?.('#sheet form') && t.id !== 'pq' && !(t.name === 'type' && t.closest('#rec'))) dirty = true; };
 sheet.addEventListener('input', touched); sheet.addEventListener('change', touched);
 sheet.addEventListener('cancel', e => { e.preventDefault(); tryClose(); }); // Esc、Android 返回
-sheet.addEventListener('close', () => { if (!sheet.open) { dirty = false; dock(); sheet.innerHTML = ''; kb(); } });
+sheet.addEventListener('close', () => { if (!sheet.open) { if (askEl.open) askEl.close(); dirty = false; dock(); sheet.innerHTML = ''; kb(); } });
 let toastT;
 function toast(msg, ...acts) {
   const el = toastEl; clearTimeout(toastT); dock();
@@ -675,6 +685,8 @@ async function undoImport() { const s = state.meta.snapshot; close(); if (!s) re
 /* ---------- 事件 ---------- */
 const acts = {
   close: tryClose,
+  'ask-stay': () => askEl.close(),
+  'ask-close': () => { askEl.close(); close(); },
   record: d => recordSheet({ type: d.type || 'out', itemId: d.id || null }),
   item: d => itemSheet(d.id), 'new-item': () => itemForm(), 'edit-item': d => itemForm(d.id), 'edit-tx': d => recordSheet({ txId: d.id }), 'edit-batch': d => recordSheet({ batchId: d.id }),
   async use1(d) {
@@ -771,7 +783,7 @@ async function checkUpdate() {
 // 問新版的 sw.js 它是第幾版、什麼時候上架；1.5 秒沒回答就不寫
 const askVer = w => new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data); setTimeout(() => ok({}), 1500); w?.postMessage('version', [c.port2]); });
 document.addEventListener('click', e => {
-  if (e.target === sheet) return; // 點到視窗外面不關，要按「關閉」
+  if (e.target === sheet || e.target === askEl) return; // 點到視窗外面不關，要按「關閉」或小框裡的按鈕
   const b = e.target.closest('[data-act]'); if (b && EDITS.has(b.dataset.act) && b.closest('#sheet form')) dirty = true;
   if (b && acts[b.dataset.act]) run(acts[b.dataset.act], b.dataset);
 });
