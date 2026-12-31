@@ -60,7 +60,7 @@ with sync_playwright() as p:
     g = cx.new_page(); errs = []
     g.on("pageerror", lambda e: errs.append(str(e))); g.on("console", lambda m: m.type == "error" and errs.append(m.text))
     asked = []  # 瀏覽器內建的確定／取消視窗不該再跳出來（v1.9.2 起改用網站自己的小框），跳了就記下來
-    g.on("dialog", lambda d: (asked.append(d.message), d.accept()))
+    ask = lambda d: (asked.append(d.message), d.accept()); g.on("dialog", ask)
     g.set_default_timeout(6000)
     shot = lambda k: g.screenshot(path=str(OUT / f"{k}.png"))
     go = lambda t: (g.evaluate("document.activeElement?.blur?.()"), g.click(f"#tabs a[href='#{t}']"), g.wait_for_timeout(120))  # 打字時分頁列會收起來，先離開欄位
