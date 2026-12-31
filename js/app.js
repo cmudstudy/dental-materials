@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.10.1', APP_DATE = '2026-12-31', APP_TIME = '23:13'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.10.1', APP_DATE = '2026-12-31', APP_TIME = '23:17'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -86,7 +86,7 @@ function render() {
   kb();
 }
 // 同步進來的更新（別台改的、剛連上雲端）：正在打字或拖拉就先不重畫，免得游標跳掉、打到一半的字不見，離開欄位再補畫
-const typing = () => !!drag || !!document.activeElement?.matches?.('#view :is(input, select, textarea)');
+const typing = () => !!drag || !!document.activeElement?.matches?.('#view :is(input, select, textarea, .drag)');
 function softRender() { if (gate) return; if (typing()) { stale = true; return; } keepCart(); render(); }
 // 手機打字時讓位（樣式在 app.css 的 .kb）：分頁列收起來、儲存鍵回到表單最後面，鍵盤彈出來才不會蓋住正在填的欄位。
 // 離開欄位晚一點才恢復，按「儲存」時按鍵才不會在手指底下跑掉；鍵盤收起來（畫面變回原本高度）也恢復。
@@ -242,9 +242,9 @@ ${vCats()}
 /* ---------- 類別 ---------- */
 function vCats() {
   const l = allCats(), n = c => D.goods.filter(i => catOf(i) === c).length;
-  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">拖右邊的 ≡ 調整順序，庫存分頁、選單和 Excel 都照這個順序。改名時底下的品項會一起改。</p>
+  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">拖右邊的 ≡ 調整順序（電腦也可以按 Tab 移到 ≡，再按上下鍵），庫存分頁、選單和 Excel 都照這個順序。改名時底下的品項會一起改。</p>
 <ul class="catlist" id="catlist">${l.map(c => `<li data-c="${esc(c)}"><span class="cn"><b>${esc(c)}</b><span class="small muted">${n(c)} 項</span></span><span class="ops">
-${c === M.OTHER ? '<span class="small muted fx">固定</span>' : `<button class="btn sm" data-act="cat-ren" data-c="${esc(c)}">改名</button><button class="btn sm" data-act="cat-del" data-c="${esc(c)}">刪除</button>`}<span class="drag" role="presentation" title="拖拉排序">≡</span></span></li>`).join('')}</ul>
+${c === M.OTHER ? '<span class="small muted fx">固定</span>' : `<button class="btn sm" data-act="cat-ren" data-c="${esc(c)}">改名</button><button class="btn sm" data-act="cat-del" data-c="${esc(c)}">刪除</button>`}<span class="drag" role="button" tabindex="0" aria-label="調整「${esc(c)}」的順序，按上下鍵移動" title="拖拉排序，或按上下鍵">≡</span></span></li>`).join('')}</ul>
 <form id="cat-add" style="margin-top:12px"><div class="row"><input name="name" class="grow" placeholder="新類別的名稱" maxlength="20" autocomplete="off" aria-label="新類別的名稱"><button class="btn">新增</button></div><p class="err" hidden></p></form></section>`;
 }
 // 改名、刪除都可以復原：記下原本的清單和品項
@@ -307,6 +307,15 @@ const dragEnd = e => {
   d.li.addEventListener('transitionend', ev => /^(translate|scale)$/.test(ev.propertyName) && fin()); setTimeout(fin, 300);
 };
 document.addEventListener('pointerup', dragEnd); document.addEventListener('pointercancel', dragEnd);
+// 鍵盤排序：Tab 移到 ≡，按上下鍵移一格（Home、End 移到最前、最後），存好後游標留在同一個類別的 ≡ 上
+document.addEventListener('keydown', e => {
+  const h = e.target.closest?.('#catlist .drag'); if (!h || drag || busy || e.altKey || e.ctrlKey || e.metaKey) return;
+  const l = [...h.closest('ul').children].map(x => x.dataset.c), c = h.closest('li').dataset.c, i = l.indexOf(c);
+  const j = { ArrowUp: i - 1, ArrowDown: i + 1, Home: 0, End: l.length - 1 }[e.key]; if (j == null) return;
+  e.preventDefault(); if (j < 0 || j >= l.length || j === i) return;
+  l.splice(i, 1); l.splice(j, 0, c);
+  run(async () => { await saveCats(l); $(`#catlist li[data-c="${CSS.escape(c)}"] .drag`)?.focus(); toast(`「${c}」移到第 ${j + 1} 個`); });
+});
 
 /* ---------- 帳號 ---------- */
 // 沒填 Firebase 設定時沒有登入功能，直接當訪客。gate 有值時整頁只顯示登入畫面。
