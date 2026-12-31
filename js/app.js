@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.10.1', APP_DATE = '2026-12-31', APP_TIME = '23:20'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.10.2', APP_DATE = '2027-01-01', APP_TIME = '00:15'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -86,7 +86,7 @@ function render() {
   kb();
 }
 // 同步進來的更新（別台改的、剛連上雲端）：正在打字或拖拉就先不重畫，免得游標跳掉、打到一半的字不見，離開欄位再補畫
-const typing = () => !!drag || !!document.activeElement?.matches?.('#view :is(input, select, textarea, .drag)');
+const typing = () => !!drag || !!press || !!document.activeElement?.matches?.('#view :is(input, select, textarea, .drag)');
 function softRender() { if (gate) return; if (typing()) { stale = true; return; } keepCart(); render(); }
 // 手機打字時讓位（樣式在 app.css 的 .kb）：分頁列收起來、儲存鍵回到表單最後面，鍵盤彈出來才不會蓋住正在填的欄位。
 // 離開欄位晚一點才恢復，按「儲存」時按鍵才不會在手指底下跑掉；鍵盤收起來（畫面變回原本高度）也恢復。
@@ -242,7 +242,7 @@ ${vCats()}
 /* ---------- 類別 ---------- */
 function vCats() {
   const l = allCats(), n = c => D.goods.filter(i => catOf(i) === c).length;
-  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">拖右邊的 ≡ 調整順序（電腦也可以按 Tab 移到 ≡，再按上下鍵），庫存分頁、選單和 Excel 都照這個順序。改名時底下的品項會一起改。</p>
+  return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">按住右邊的 ≡ 一下再拖，調整順序（電腦也可以按 Tab 移到 ≡，再按上下鍵），庫存分頁、選單和 Excel 都照這個順序。改名時底下的品項會一起改。</p>
 <ul class="catlist" id="catlist">${l.map(c => `<li data-c="${esc(c)}"><span class="cn"><b>${esc(c)}</b><span class="small muted">${n(c)} 項</span></span><span class="ops">
 ${c === M.OTHER ? '<span class="small muted fx">固定</span>' : `<button class="btn sm" data-act="cat-ren" data-c="${esc(c)}">改名</button><button class="btn sm" data-act="cat-del" data-c="${esc(c)}">刪除</button>`}<span class="drag" role="button" tabindex="0" aria-label="調整「${esc(c)}」的順序，按上下鍵移動" title="拖拉排序，或按上下鍵">≡</span></span></li>`).join('')}</ul>
 <form id="cat-add" style="margin-top:12px"><div class="row"><input name="name" class="grow" placeholder="新類別的名稱" maxlength="20" autocomplete="off" aria-label="新類別的名稱"><button class="btn">新增</button></div><p class="err" hidden></p></form></section>`;
@@ -277,15 +277,33 @@ const autoScroll = t => {
   if (v && dt) { const y0 = scrollY; scrollTo({ top: y0 + Math.sign(v) * Math.max(1, Math.min(EDGE, Math.abs(v)) / EDGE * FAST * dt), behavior: 'instant' }); if (scrollY !== y0) dragMove(d); }
   d.raf = requestAnimationFrame(autoScroll);
 };
-document.addEventListener('pointerdown', e => {
-  const h = e.target.closest?.('#catlist .drag'); if (!h || drag) return;
-  e.preventDefault(); const li = h.closest('li'), ul = li.parentNode, rows = [...ul.children], others = rows.filter(r => r !== li);
+// 手指要按住 ≡ 半秒才浮起來（按著時 ≡ 變主色、那列底色慢慢變深），還沒到就移動超過 8px 或放開都算取消；滑鼠按下就能拖
+const HOLD = 500, SLOP = 8;
+let press = null;
+const unpress = () => { if (!press) return; clearTimeout(press.timer); press.li.classList.remove('pressing'); press = null; if (stale) setTimeout(softRender); };
+function lift(h, id, y, cy) {
+  const li = h.closest('li'), ul = li.parentNode, rows = [...ul.children], others = rows.filter(r => r !== li);
   const box = li.getBoundingClientRect(), top = ul.getBoundingClientRect().top - box.top, bot = ul.getBoundingClientRect().bottom - box.bottom;
-  drag = { li, ul, id: e.pointerId, y: e.clientY, cy: e.clientY, sy: scrollY, dy: 0, min: Math.min(0, top) - box.height / 2, max: Math.max(0, bot) + box.height / 2, from: rows.indexOf(li), to: rows.indexOf(li), h: li.offsetHeight, mid: box.top + box.height / 2,
+  drag = { li, ul, id, y, cy, sy: scrollY, dy: 0, min: Math.min(0, top) - box.height / 2, max: Math.max(0, bot) + box.height / 2, from: rows.indexOf(li), to: rows.indexOf(li), h: li.offsetHeight, mid: box.top + box.height / 2,
     others, mids: others.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; }), hs: others.map(r => r.offsetHeight) };
-  ul.classList.add('sorting'); li.classList.add('lifted'); try { h.setPointerCapture(e.pointerId); } catch {}
-  drag.raf = requestAnimationFrame(autoScroll);
+  ul.classList.add('sorting'); li.classList.add('lifted');
+  drag.raf = requestAnimationFrame(autoScroll); if (cy !== y) dragMove(drag);
+}
+document.addEventListener('pointerdown', e => {
+  const h = e.target.closest?.('#catlist .drag'); if (!h || drag || press) return;
+  e.preventDefault(); try { h.setPointerCapture(e.pointerId); } catch {}
+  if (e.pointerType === 'mouse') return lift(h, e.pointerId, e.clientY, e.clientY);
+  const li = h.closest('li'); li.classList.add('pressing');
+  press = { h, li, id: e.pointerId, x: e.clientX, y: e.clientY, cy: e.clientY };
+  press.timer = setTimeout(() => { const p = press; if (!p || !p.h.isConnected) return unpress(); unpress(); lift(p.h, p.id, p.y, p.cy); }, HOLD);
 });
+document.addEventListener('pointermove', e => {
+  if (!press || e.pointerId !== press.id) return;
+  press.cy = e.clientY; if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > SLOP) unpress();
+});
+document.addEventListener('pointerup', e => { if (press && e.pointerId === press.id) unpress(); });
+document.addEventListener('pointercancel', e => { if (press && e.pointerId === press.id) unpress(); });
+document.addEventListener('contextmenu', e => { if (e.target.closest?.('#catlist .drag')) e.preventDefault(); }); // 長按 ≡ 不跳複製、選字的選單
 document.addEventListener('pointermove', e => {
   if (!drag || drag.done || e.pointerId !== drag.id || !drag.li.isConnected) return;
   drag.cy = e.clientY; dragMove(drag);

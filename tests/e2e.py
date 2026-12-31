@@ -158,10 +158,19 @@ with sync_playwright() as p:
     ok(g.evaluate("location.hash") == "#settings" and order() == ["車針", "牙模耗材", "充填耗材", "器械", "設備", "其他"], f"「編輯」開到設定的類別，第一次是內建 6 個 {order()}")
     ok(g.locator("#catlist li[data-c='其他'] [data-act=cat-del]").count() == 0, "「其他」不能刪")
     ok(g.locator("#catlist [data-act=cat-move]").count() == 0 and "箭頭" not in g.inner_text("#cats"), "類別沒有上下箭頭，只能拖 ≡")
-    # 模擬手指拖 ≡：拖的時候那列浮起來、經過的列滑開讓位，放開滑回空位才換順序
-    tdrag = lambda c, t: g.evaluate("""([c,t])=>{const h=document.querySelector(`#catlist li[data-c="${c}"] .drag`),hb=h.getBoundingClientRect(),tr=document.querySelector(`#catlist li[data-c="${t}"]`),y1=tr.getBoundingClientRect().y+4;
+    # 模擬手指拖 ≡：要按住半秒才浮起來；拖的時候那列浮起來、經過的列滑開讓位，放開滑回空位才換順序
+    tdrag = lambda c, t: g.evaluate("""async([c,t])=>{const h=document.querySelector(`#catlist li[data-c="${c}"] .drag`),hb=h.getBoundingClientRect(),tr=document.querySelector(`#catlist li[data-c="${t}"]`),y1=tr.getBoundingClientRect().y+4;
 const ev=(type,y)=>h.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:9,pointerType:'touch',isPrimary:true,clientX:hb.x+hb.width/2,clientY:y})),y0=hb.y+hb.height/2;
-ev('pointerdown',y0);for(let k=1;k<=6;k++)ev('pointermove',y0+(y1-y0)*k/6);const li=h.closest('li'),m={lift:li.classList.contains('lifted'),slid:tr.style.translate,sh:getComputedStyle(li).boxShadow};ev('pointerup',y1);m.drop=li.classList.contains('drop');m.ord=[...li.parentNode.children].map(x=>x.dataset.c);return m}""", [c, t])
+ev('pointerdown',y0);await new Promise(r=>setTimeout(r,600));for(let k=1;k<=6;k++)ev('pointermove',y0+(y1-y0)*k/6);const li=h.closest('li'),m={lift:li.classList.contains('lifted'),slid:tr.style.translate,sh:getComputedStyle(li).boxShadow};ev('pointerup',y1);m.drop=li.classList.contains('drop');m.ord=[...li.parentNode.children].map(x=>x.dataset.c);return m}""", [c, t])
+    # 手指按住 ≡ 半秒才浮起來：按著時有提示，不到半秒放開、等待中移動都取消；滑鼠按下就能拖
+    press = lambda c, js: g.evaluate("""async([c,js])=>{const h=document.querySelector(`#catlist li[data-c="${c}"] .drag`),hb=h.getBoundingClientRect(),li=h.closest('li'),sl=ms=>new Promise(r=>setTimeout(r,ms));
+const ev=(type,dy=0)=>h.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:8,pointerType:'touch',isPrimary:true,clientX:hb.x+hb.width/2,clientY:hb.y+hb.height/2+dy})),st=()=>li.classList.contains('lifted')?'lifted':li.classList.contains('pressing')?'pressing':'';
+const m={};ev('pointerdown');await sl(200);m.wait=st();m.dragColor=getComputedStyle(h).color;if(js==='move'){ev('pointermove',30);await sl(50);m.moved=st();await sl(500);m.after=st()}else{ev('pointerup');await sl(50);m.after=st()}ev('pointerup',js==='move'?30:0);await sl(400);m.end=st();m.ord=[...li.parentNode.children].map(x=>x.dataset.c);return m}""", [c, js])
+    o0 = order(); m = press("設備", "up"); ok(m["wait"] == "pressing" and m["after"] == "" and m["ord"] == o0, f"手指按住 ≡ 會先變色提示，不到半秒放開不會浮起來、順序不變 {m}")
+    m = press("設備", "move"); ok(m["wait"] == "pressing" and m["moved"] == "" and m["after"] == "" and m["end"] == "" and m["ord"] == o0, f"還沒滿半秒手指就移動算取消 {m}")
+    ok(g.evaluate("(()=>{const e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});document.querySelector('#catlist .drag').dispatchEvent(e);return e.defaultPrevented})()"), "長按 ≡ 不跳複製、選字的選單")
+    hb = g.locator("#catlist li[data-c='設備'] .drag").bounding_box(); g.mouse.move(hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2); g.mouse.down(); g.wait_for_timeout(50)
+    ok(g.locator("#catlist li[data-c='設備'].lifted").count() == 1, "滑鼠按下 ≡ 馬上浮起來，不用等"); g.mouse.up(); g.wait_for_timeout(450); ok(order() == o0, "滑鼠按了沒移動，順序不變")
     m = tdrag("設備", "器械"); ok(m["lift"] and m["slid"] not in ("", "0px", "0px 0px"), f"手指拖 ≡ 那列浮起來、經過的列滑開 {m}")
     ok(m["drop"] and m["ord"][3:5] == ["器械", "設備"], f"放開先滑回空位，動畫跑完才換順序 {m['ord']}"); g.wait_for_timeout(450)
     ok(order()[3:5] == ["設備", "器械"] and g.locator("#catlist li.lifted, #catlist li[style*=translate]").count() == 0, f"手指拖 ≡ 排序，放下後回到平常樣子 {order()}")
@@ -172,9 +181,9 @@ ev('pointerdown',y0);for(let k=1;k<=6;k++)ev('pointermove',y0+(y1-y0)*k/6);const
     ok(order()[:2] == ["牙模耗材", "車針"], f"拖拉 ≡ 排序 {order()}"); shot("16-cats"); noover("設定類別")
     # 拖到畫面上下邊緣會自動捲動：手指停在邊緣不動也一直捲，捲到清單頭或尾。畫面調矮，讓類別清單超過一個畫面
     def hold(c, edge):
-        g.evaluate("""([c,edge])=>{const h=document.querySelector(`#catlist li[data-c="${c}"] .drag`);h.scrollIntoView({block:'center'});const hb=h.getBoundingClientRect(),t=document.querySelector('#tabs').getBoundingClientRect().top;
+        g.evaluate("""async([c,edge])=>{const h=document.querySelector(`#catlist li[data-c="${c}"] .drag`);h.scrollIntoView({block:'center'});const hb=h.getBoundingClientRect(),t=document.querySelector('#tabs').getBoundingClientRect().top;
 window.ev9=(type,y)=>h.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:9,pointerType:'touch',isPrimary:true,clientX:hb.x+hb.width/2,clientY:y}));const y0=hb.y+hb.height/2,y1=edge==='bot'?t-8:8;
-window.ev9y=y1;window.sy0=scrollY;ev9('pointerdown',y0);for(let k=1;k<=4;k++)ev9('pointermove',y0+(y1-y0)*k/4)}""", [c, edge])
+window.ev9y=y1;ev9('pointerdown',y0);await new Promise(r=>setTimeout(r,600));window.sy0=scrollY;for(let k=1;k<=4;k++)ev9('pointermove',y0+(y1-y0)*k/4)}""", [c, edge])
         g.wait_for_timeout(1500); mv = g.evaluate("scrollY-sy0"); g.evaluate("ev9('pointerup',ev9y)"); g.wait_for_timeout(450); return mv
     g.set_viewport_size({"width": 390, "height": 320}); first = order()[0]; ok(g.evaluate("document.querySelector('#catlist').offsetHeight") > 320 - 60, "畫面調矮後類別清單超過一個畫面")
     mv = hold(first, "bot"); ok(mv > 0 and order()[-1] == first, f"拖到畫面下緣會自動捲動，手指停著也一直捲到清單最後 捲了 {mv} {order()}")
