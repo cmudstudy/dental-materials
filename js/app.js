@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.9.0', APP_DATE = '2026-12-31', APP_TIME = '11:23'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.9.1', APP_DATE = '2026-12-31', APP_TIME = '12:49'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -375,7 +375,7 @@ async function connect() {
 // 對話框開著時，外面的東西會被蓋住也點不到，所以提示要跟著搬進對話框，放在儲存鍵上面
 const toastEl = $('#toast'), dock = () => { const h = sheet.open ? $('.foot', sheet) || sheet : document.body; if (toastEl.parentNode !== h) h.append(toastEl); };
 function show(title, body, focus) {
-  document.body.append(toastEl); delete sheet.dataset.item;
+  document.body.append(toastEl); delete sheet.dataset.item; dirty = false;
   sheet.innerHTML = `<div class="sh"><h2 id="sheet-t">${esc(title)}</h2><button type="button" class="x" data-act="close">關閉</button></div><div class="sb">${body}</div>`;
   sheet.setAttribute('aria-labelledby', 'sheet-t');
   if (!sheet.open) sheet.showModal();
@@ -383,7 +383,14 @@ function show(title, body, focus) {
   if (focus) $(focus, sheet)?.focus();
 }
 const close = () => sheet.open && sheet.close();
-sheet.addEventListener('close', () => { if (!sheet.open) { dock(); sheet.innerHTML = ''; kb(); } });
+// 點到視窗外面不會關（v1.9.1）。只有按「關閉」、電腦按 Esc、Android 返回才關；填過、選過東西還沒存，先問一次
+let dirty = false;
+const EDITS = new Set(['pick', 'unpick', 'create-ok', 'step', 'rt-tooth', 'rt-less']); // 這些按鈕會改到表單內容
+const tryClose = () => { if (dirty && !confirm('還沒儲存，確定關閉？')) return; close(); };
+const touched = e => { if (e.target.closest?.('form') && e.target.id !== 'pq') dirty = true; }; // 搜尋品名不算
+sheet.addEventListener('input', touched); sheet.addEventListener('change', touched);
+sheet.addEventListener('cancel', e => { e.preventDefault(); tryClose(); }); // Esc、Android 返回
+sheet.addEventListener('close', () => { if (!sheet.open) { dirty = false; dock(); sheet.innerHTML = ''; kb(); } });
 let toastT;
 function toast(msg, ...acts) {
   const el = toastEl; clearTimeout(toastT); dock();
@@ -667,7 +674,7 @@ async function undoImport() { const s = state.meta.snapshot; close(); if (!s) re
 
 /* ---------- 事件 ---------- */
 const acts = {
-  close,
+  close: tryClose,
   record: d => recordSheet({ type: d.type || 'out', itemId: d.id || null }),
   item: d => itemSheet(d.id), 'new-item': () => itemForm(), 'edit-item': d => itemForm(d.id), 'edit-tx': d => recordSheet({ txId: d.id }), 'edit-batch': d => recordSheet({ batchId: d.id }),
   async use1(d) {
@@ -764,8 +771,9 @@ async function checkUpdate() {
 // 問新版的 sw.js 它是第幾版、什麼時候上架；1.5 秒沒回答就不寫
 const askVer = w => new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data); setTimeout(() => ok({}), 1500); w?.postMessage('version', [c.port2]); });
 document.addEventListener('click', e => {
-  if (e.target === sheet) { const r = sheet.getBoundingClientRect(); if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) close(); return; }
-  const b = e.target.closest('[data-act]'); if (b && acts[b.dataset.act]) run(acts[b.dataset.act], b.dataset);
+  if (e.target === sheet) return; // 點到視窗外面不關，要按「關閉」
+  const b = e.target.closest('[data-act]'); if (b && EDITS.has(b.dataset.act) && b.closest('#sheet form')) dirty = true;
+  if (b && acts[b.dataset.act]) run(acts[b.dataset.act], b.dataset);
 });
 document.addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return; // 注音、拼音選字按的 Enter 不算
