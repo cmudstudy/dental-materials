@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.10.0', APP_DATE = '2026-12-31', APP_TIME = '20:27'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.10.0', APP_DATE = '2026-12-31', APP_TIME = '20:30'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -262,7 +262,7 @@ document.addEventListener('pointerdown', e => {
   const h = e.target.closest?.('#catlist .drag'); if (!h || drag) return;
   e.preventDefault(); const li = h.closest('li'), ul = li.parentNode, rows = [...ul.children], others = rows.filter(r => r !== li);
   const box = li.getBoundingClientRect(), top = ul.getBoundingClientRect().top - box.top, bot = ul.getBoundingClientRect().bottom - box.bottom;
-  drag = { li, ul, id: e.pointerId, y: e.clientY, dy: 0, min: Math.min(0, top), max: Math.max(0, bot), from: rows.indexOf(li), to: rows.indexOf(li), h: li.offsetHeight, mid: box.top + box.height / 2,
+  drag = { li, ul, id: e.pointerId, y: e.clientY, dy: 0, min: Math.min(0, top) - box.height / 2, max: Math.max(0, bot) + box.height / 2, from: rows.indexOf(li), to: rows.indexOf(li), h: li.offsetHeight, mid: box.top + box.height / 2,
     others, mids: others.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; }), hs: others.map(r => r.offsetHeight) };
   ul.classList.add('sorting'); li.classList.add('lifted'); try { h.setPointerCapture(e.pointerId); } catch {}
 });
