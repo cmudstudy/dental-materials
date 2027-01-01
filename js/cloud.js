@@ -2,8 +2,10 @@
 // 任何 Google 帳號都能登入，每個人只讀寫得到自己的那一份（規則在 firebase/firestore.rules）。
 // 只讀上次之後有變動的（updatedAt 是伺服器時間）；at 是修改那台裝置的時間，用來決定誰比較新。
 import * as Store from './store.js';
-let auth, fs, user = null, offs = [], turn = 0, pushing = false, err = '', timer, H = {}, queue = Promise.resolve();
-const ready = {}, reads = {}; // reads：這次打開各讀了幾份，測試用
+let auth, fs, user = null, offs = [], turn = 0, pushing = false, err = '', H = {}, queue = Promise.resolve();
+const ready = {}, reads = {}, errs = {}, retries = new Map(), broken = new Set(); // reads：這次打開各讀了幾份，測試用
+const setErr = (k, msg) => { if (msg) errs[k] = msg; else delete errs[k]; err = Object.values(errs)[0] || ''; };
+const clearErrs = () => { for (const k in errs) delete errs[k]; err = ''; };
 export const status = () => ({ pending: Store.state.outbox.size, err, ready: Store.COLS.every(c => ready[c]), online: navigator.onLine !== false, reads });
 const tell = () => H.status?.();
 const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('登入元件載入失敗')); document.head.append(s); });
@@ -15,13 +17,17 @@ export async function init(cfg, hooks) {
   auth = firebase.auth(); fs = firebase.firestore();
   const emu = window.FIREBASE_EMULATOR;
   if (emu) { fs.useEmulator(...emu.firestore); auth.useEmulator(emu.auth, { disableWarnings: true }); }
-  auth.onAuthStateChanged(u => { stop(); user = u; H.user(u && { uid: u.uid, email: (u.email || '').toLowerCase() }); });
+  auth.onAuthStateChanged(u => { stop(); clearErrs(); user = u; H.user(u && { uid: u.uid, email: (u.email || '').toLowerCase() }); });
   Store.onWrite(push);
-  addEventListener('online', () => { push(); tell(); }); addEventListener('offline', tell);
+  addEventListener('online', () => {
+    if (user && broken.size) { const me = turn; [...broken].forEach(c => listen(c, me)); }
+    push(); tell();
+  });
+  addEventListener('offline', tell);
 }
 const col = c => fs.collection(`dental/${user.uid}/${c}`);
 export function start() {
-  stop(); const me = turn; err = '';
+  stop(); const me = turn; clearErrs();
   for (const c of Store.COLS) listen(c, me);
   push();
 }
@@ -44,38 +50,47 @@ export async function sync(ms = 15000) {
   return false;
 }
 function listen(c, me) {
+  broken.delete(c); clearTimeout(retries.get(c)); retries.delete(c);
   const from = Math.max(0, (Store.state.meta['cursor:' + c] || 0) - 5000); // 往回多讀 5 秒，避免同時寫入時漏掉
+  let top = Store.state.meta['cursor:' + c] || 0;
   const off = col(c).where('updatedAt', '>=', firebase.firestore.Timestamp.fromMillis(from)).onSnapshot({ includeMetadataChanges: true }, s => {
     if (me !== turn) return;
     if (!s.metadata.fromCache && !(c in reads)) reads[c] = s.size;
-    const recs = []; let top = Store.state.meta['cursor:' + c] || 0;
+    const recs = [];
     s.docChanges().forEach(ch => {
       if (ch.type === 'removed' || ch.doc.metadata.hasPendingWrites) return;
       const { at, updatedAt, ...v } = ch.doc.data();
       recs.push({ ...v, id: ch.doc.id, updatedAt: at || updatedAt.toMillis() });
       top = Math.max(top, updatedAt.toMillis());
     });
-    const live = !s.metadata.fromCache;
+    const live = !s.metadata.fromCache, curTop = top;
     queue = queue.then(async () => {
       if (me !== turn) return;
-      if (recs.length) await Store.applyRemote({ [c]: recs }, live ? { ['cursor:' + c]: top } : {});
-      if (live && !ready[c]) { ready[c] = true; if (status().ready) H.ready?.(); }
+      const saveCursor = live && curTop > (Store.state.meta['cursor:' + c] || 0) ? { ['cursor:' + c]: curTop } : {};
+      if (recs.length) await Store.applyRemote({ [c]: recs }, saveCursor);
+      else if (Object.keys(saveCursor).length) await Store.setMeta('cursor:' + c, curTop);
+      if (live) {
+        setErr(c, '');
+        if (!ready[c]) { ready[c] = true; if (status().ready) H.ready?.(); }
+      }
       tell();
-    }).catch(e => { err = '同步的資料存不進這台裝置'; console.error(e); tell(); });
-  }, e => fail(e, me, () => listen(c, me)));
+    }).catch(e => { setErr(c, '同步的資料存不進這台裝置'); console.error(e); tell(); });
+  }, e => { broken.add(c); fail(c, e, me, () => listen(c, me)); });
   offs.push(off);
 }
-function fail(e, me, again) {
+function fail(k, e, me, again) {
   if (me !== turn) return;
-  err = e?.code === 'resource-exhausted' ? '今天的免費雲端用量用完了，明天會自動繼續'
+  setErr(k, e?.code === 'resource-exhausted' ? '今天的免費雲端用量用完了，明天會自動繼續'
     : e?.code === 'permission-denied' ? '雲端還不讓這個帳號存取（Firebase 規則可能還沒發布），紀錄先留在這台，會自動再試'
-    : '同步暫時失敗，會自動再試';
+    : '同步暫時失敗，會自動再試');
   console.error(e); tell();
-  setTimeout(() => { if (me === turn) again(); }, 30000);
+  clearTimeout(retries.get(k));
+  retries.set(k, setTimeout(() => { retries.delete(k); if (me === turn) again(); }, 30000));
 }
 // 上傳前先看雲端那份：別台改得比較晚就以它為準，不拿舊的蓋掉（用交易，看和寫之間不會被插隊）
 async function push() {
   if (pushing || !user || !offs.length || navigator.onLine === false) return;
+  clearTimeout(retries.get('push')); retries.delete('push');
   pushing = true; const me = turn, who = user; let bad = false;
   try {
     for (let l; me === turn && (l = Store.pending().slice(0, 200)).length;) {
@@ -95,18 +110,24 @@ async function push() {
         await Store.uploaded(l.filter(o => !lose.has(o.k)));
         for (const [c, r] of lost) await Store.applyRemote({ [c]: [r] });
       }
-      err = '';
+      setErr('push', '');
     }
   } catch (e) {
     bad = me === turn; // 傳到一半重新連線過，失敗的是舊連線，下面馬上再傳一次
     if (!bad) console.error(e);
-    else if (e?.code === 'unavailable' || navigator.onLine === false) setTimeout(() => { if (me === turn) push(); }, 3000); // 網路還沒接好，等一下再傳
-    else fail(e, me, push);
+    else if (e?.code === 'unavailable' || navigator.onLine === false) {
+      clearTimeout(retries.get('push'));
+      retries.set('push', setTimeout(() => { retries.delete('push'); if (me === turn) push(); }, 3000)); // 網路還沒接好，等一下再傳
+    } else fail('push', e, me, push);
   }
   pushing = false; tell();
-  if (!bad && user && offs.length && Store.state.outbox.size) push();
+  if (!bad && user && offs.length && Store.pending().length) push();
 }
-export function stop() { turn++; offs.forEach(f => f()); offs = []; for (const c in ready) delete ready[c]; }
+export function stop() {
+  turn++; offs.forEach(f => f()); offs = [];
+  retries.forEach(clearTimeout); retries.clear(); broken.clear();
+  for (const c in ready) delete ready[c];
+}
 
 function why(e) {
   const c = e?.code || '';
@@ -114,7 +135,7 @@ function why(e) {
   if (/popup-blocked/.test(c)) return '瀏覽器擋掉了登入視窗。允許這個網站開彈出式視窗，再按一次登入。iPhone 是到「設定」的 Safari，關掉「阻擋彈出式視窗」。';
   if (/operation-not-supported|web-storage-unsupported/.test(c)) return '這裡開不了登入視窗，常見原因是在 LINE 或 IG 裡面直接打開。改用 Safari 或 Chrome 打開這個網站再登入。';
   if (/unauthorized-domain/.test(c)) return '這個網址還沒加進 Firebase 的「已授權網域」。';
-  if (/operation-not-allowed/.test(c)) return 'Firebase 還沒開啟 Google 登入。';
+  if (/operation-allowed/.test(c)) return 'Firebase 還沒開啟 Google 登入。';
   if (/network/.test(c)) return '連不到 Google，檢查網路後再試一次。';
   return '登入沒有成功，請再試一次。';
 }
@@ -124,4 +145,4 @@ export async function signIn() {
   const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
   try { await auth.signInWithPopup(p); return ''; } catch (e) { return why(e); }
 }
-export async function signOut() { stop(); user = null; await auth.signOut(); }
+export async function signOut() { stop(); clearErrs(); user = null; await auth.signOut(); }

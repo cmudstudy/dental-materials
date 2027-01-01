@@ -32,7 +32,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0;padding:0;touch-action:manipulation}
 h1,h2,h3,p,ul{margin:0;padding:0}ul{list-style:none}
 :focus-visible{outline:3px solid var(--main);outline-offset:2px;border-radius:6px}
-main:focus{outline:none}
+main:focus,#sheet-t:focus{outline:none}
 [hidden]{display:none!important}
 .muted{color:var(--muted)}.small{font-size:.875rem}
 
@@ -155,10 +155,12 @@ td.r,th.r{text-align:right}
 .cols>div{flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;position:relative;border-radius:6px 6px 0 0}
 .cols i{display:block;width:min(24px,70%);background:var(--main);border-radius:4px 4px 0 0;position:relative}
 .cols em{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font-style:normal;font-size:.76rem;white-space:nowrap;padding:2px 5px;margin-bottom:2px;border-radius:5px}
+.cols>div:first-child em{left:0;transform:none}.cols>div:last-child em{left:auto;right:0;transform:none}
 .cols .tip em{visibility:hidden}.cols>div:hover em,.cols>div:focus em{visibility:visible;background:var(--ink);color:var(--surface);z-index:2}
 .cols>div:hover{background:var(--main-soft)}
 .xl{display:flex;gap:2px;font-size:.76rem;color:var(--muted);margin-top:5px}.xl span{flex:1;text-align:center;line-height:1.3}
-.bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:7px 0;font-size:.95rem}
+.bars button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;width:100%;padding:7px 6px;border-radius:8px;text-align:left;font-size:.95rem}
+.bars button:hover{background:var(--main-soft)}
 .bars i{grid-column:1/-1;display:block;height:10px;background:var(--main);border-radius:0 4px 4px 0;min-width:3px}
 .bars b{font-weight:700}
 details summary{cursor:pointer;font-weight:600;color:var(--main);padding:8px 0}
