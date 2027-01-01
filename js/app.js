@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.11.0', APP_DATE = '2027-01-01', APP_TIME = '11:15'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.11.0', APP_DATE = '2027-01-01', APP_TIME = '11:21'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -848,6 +848,7 @@ let upBusy = ''; // 正在檢查或手動更新，按鈕先停用
 const redrawSet = () => { if (tab() === 'settings') softRender(); };
 // 檢查一次並記下來；連不到網路就丟錯
 async function look(r) {
+  if (navigator.onLine === false) throw new Error('offline'); // 明知道沒網路就不用等
   await r.update();
   const w = r.installing || r.waiting, v = w ? await askVer(w) : null;
   ls.set('dm-check', JSON.stringify({ at: Date.now(), from: APP_VERSION, v })); redrawSet();
