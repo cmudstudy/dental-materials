@@ -538,7 +538,7 @@ ev('pointerdown',y0);await new Promise(r=>setTimeout(r,600));for(let k=1;k<=6;k+
     g.click("#toast button >> text=復原"); wait_txt("已回到匯入前"); g.wait_for_timeout(200); ok(names("車針") == ["甲", "丙", "戊"], f"復原匯入，順序也回來 {names('車針')}")
     go("settings"); act("wipe"); act("wipe-go"); g.wait_for_timeout(200); ok(iorder() is None, "清除資料連排序一起清")
     imp(OUT / "order2.xlsx"); go("stock"); ok(names("車針") == ["戊", "甲", "丙"], f"清除後匯入有「排序」欄的檔，順序還原 {names('車針')}")
-    go("settings"); act("wipe"); act("wipe-go"); g.wait_for_timeout(200); imp(src); go("stock"); ok(iorder() is None, "原本的試算表沒有排序欄，照編號、不存順序")
+    g.evaluate("document.querySelector('#toast').innerHTML=''"); go("settings"); act("wipe"); act("wipe-go"); g.wait_for_timeout(200); imp(src); go("stock"); ok(iorder() is None, "原本的試算表沒有排序欄，照編號、不存順序")
     noover("品項排列"); shot("20-item-sort"); c13.close()
     # iOS 主畫面版首次匯出 NotAllowedError 降級
     ci = b.new_context(**dev, service_workers="block"); ci.route("**/js/firebase-config.js", lambda r: r.fulfill(content_type="text/javascript", body=b"window.FIREBASE_CONFIG=null;"))
