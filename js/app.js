@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.11.0', APP_DATE = '2027-01-01', APP_TIME = '11:25'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.12.0', APP_DATE = '2027-01-01', APP_TIME = '22:33'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -185,7 +185,7 @@ function txRow(t, withName = true) {
   const i = D.byId.get(t.itemId); if (!i) return '';
   const wait = t.type === 'in' && (t.arrived || '已到貨') !== '已到貨';
   const bits = [withName ? '' : dayLabel(t.date), M.isCount(t) ? '盤點數到' : M.TX_LABEL[t.type], t.use, t.vendor, t.type === 'in' && t.price != null ? money(M.txTotal(t)) : '', t.type === 'out' && t.sale != null ? '賣 ' + money(t.sale) : '', t.type === 'in' && t.arrivedOn && t.arrivedOn !== t.date ? shortDay(t.arrivedOn) + ' 到貨' : '', t.note].filter(Boolean).map(esc).join('，');
-  return `<li><button data-act="edit-tx" data-id="${esc(t.id)}"><span>${withName ? `<b>${esc(i.name)}</b><br>` : ''}<span class="d">${bits}</span> ${wait ? `<span class="tag">${esc(t.arrived)}</span>` : ''} ${t.paid === '未付款' ? '<span class="tag">未付款</span>' : ''}</span><span class="q">${signed(t)}<small class="muted" style="font-weight:400;margin-left:2px">${esc(i.unit || '')}</small></span></button></li>`;
+  return `<li><button data-act="edit-tx" data-id="${esc(t.id)}"><span>${withName ? `<b>${esc(i.name)}</b><br>` : ''}<span class="d">${bits}</span> ${wait ? `<span class="tag">${esc(t.arrived)}</span>` : ''} ${t.paid === '未付款' ? '<span class="tag">未付款</span>' : ''}</span><span class="q">${signed(t)}</span></button></li>`;
 }
 // 一次記的好幾顆膠牙收成一列，按下去改整批
 function groupRow(g) {
@@ -196,12 +196,12 @@ function groupRow(g) {
 }
 function vLog() {
   return `<div class="top"><h1>紀錄</h1></div><div class="seg" role="group" aria-label="類型" style="max-width:460px">${[['', '全部'], ['out', '消耗'], ['in', '新增'], ['adjust', '盤點']].map(([k, n]) => `<button data-act="ltype" data-v="${k}" aria-pressed="${ui.logType === k}">${n}</button>`).join('')}</div>
-<input type="search" id="lq" style="margin-top:10px" placeholder="找品名、通路、說明，或 2026-12" aria-label="搜尋紀錄" value="${esc(ui.logQ)}"><div id="loglist">${logList()}</div>`;
+<input type="search" id="lq" style="margin-top:10px" placeholder="找品名、通路、窗口、說明，或 ${M.today().slice(0, 7)}" aria-label="搜尋紀錄" value="${esc(ui.logQ)}"><div id="loglist">${logList()}</div>`;
 }
 function logList() {
-  const q = M.normName(ui.logQ), all = D.txs.filter(t => (!ui.logType || t.type === ui.logType) && (!q || M.normName([D.byId.get(t.itemId)?.name, t.vendor, t.note, t.use, t.date, t.date.replaceAll('-', '/'), t.arrived, t.paid].join(' ')).includes(q))).filter(t => D.byId.has(t.itemId)).sort(M.sortTx);
-  if (!all.length) return `<p class="muted" style="padding:24px 2px">${D.txs.length ? '沒有符合的紀錄。' : '還沒有紀錄。按「記一筆」開始。'}</p>`;
-  const gs = M.groupTx(all); let day = '', h = '';
+  const q = M.normName(ui.logQ), all = D.txs.filter(t => { const it = D.byId.get(t.itemId); return it && (!ui.logType || t.type === ui.logType) && (!q || M.normName([it.name, it.code, it.brand, it.spec, t.vendor, t.contact, t.note, t.use, t.date, t.date.replaceAll('-', '/'), t.arrived, t.paid].join(' ')).includes(q)); }).sort(M.sortTx);
+  if (!all.length) return `<p class="muted" style="padding:24px 2px">${D.txs.length ? `沒有符合的紀錄。${ui.logType || ui.logQ ? '<button class="link" data-act="clear-log">清除篩選</button>' : ''}` : '還沒有紀錄。按「記一筆」開始。'}</p>`;
+  const gs = M.groupTx(all); let day = '', h = ui.logQ ? `<p class="only"><span>找到 ${gs.length} 筆</span><button class="link" data-act="clear-log">清除篩選</button></p>` : '';
   for (const g of gs.slice(0, ui.logLimit)) { const t = g[0]; if (t.date !== day) { h += `${day ? '</ul>' : ''}<h2 class="day">${dayLabel(t.date)}</h2><ul class="panel log">`; day = t.date; } h += groupRow(g); }
   return h + '</ul>' + (gs.length > ui.logLimit ? `<p style="margin-top:14px"><button class="btn" data-act="more">再看 80 筆（共 ${gs.length} 筆）</button></p>` : '');
 }
@@ -215,14 +215,14 @@ function vStats() {
   let ms = [];
   if (n !== 1) { if (n) for (let k = 1 - n; k <= 0; k++) ms.push(M.addMonths(now, k)); else { const ks = [...s.months.keys()].sort(); if (ks.length) for (let m = ks[0]; m <= (ks.at(-1) > now ? ks.at(-1) : now); m = M.addMonths(m, 1)) ms.push(m); ms = ms.slice(-24); } }
   const vals = ms.map(m => s.months.get(m) || 0), mx = Math.max(...vals, 1);
-  const bars = (l, name, unit) => { const m = l[0]?.[1] || 1; return `<ul class="bars">${l.map(([k, v]) => `<li><span>${esc(name(k))}</span><b>${unit(k, v)}</b><i style="width:${v / m * 100}%"></i></li>`).join('')}</ul>`; };
+  const bars = (l, name, unit, attr) => { const m = l[0]?.[1] || 1; return `<ul class="bars">${l.map(([k, v]) => `<li><button type="button" ${attr(k)}><span>${esc(name(k))}</span><b>${unit(k, v)}</b><i style="width:${v / m * 100}%"></i></button></li>`).join('')}</ul>`; };
   const nm = k => tName(D.byId.get(k));
   const skip = Math.ceil(ms.length / 12);
   return head + `<section class="panel pad"><dl class="figs" style="margin:0"><div><dt>花費</dt><dd>${money(s.spend)}</dd></div>${s.unpaid ? `<div><dt>其中還沒付款</dt><dd class="neg">${money(s.unpaid)}</dd></div>` : ''}${s.sales ? `<div><dt>賣出收入</dt><dd>${money(s.sales)}</dd></div><div><dt>扣掉賣出後淨花費</dt><dd>${money(s.net)}</dd></div>` : ''}<div><dt>消耗數量</dt><dd>${nf(s.usedTotal)}</dd></div>${s.sold ? `<div><dt>賣出數量</dt><dd>${nf(s.sold)}</dd></div>` : ''}</dl></section>
 ${ms.length > 1 ? `<section class="panel pad"><h2>每月花費</h2><div class="cols">${ms.map((m, k) => `<div tabindex="0" class="${vals[k] && (ms.length <= 6 || vals[k] === mx) ? '' : 'tip'}" aria-label="${m} ${money(vals[k])}"><i style="height:${vals[k] / mx * 100}%"><em>${money(vals[k])}</em></i></div>`).join('')}</div><div class="xl" aria-hidden="true">${ms.map((m, k) => `<span>${k % skip ? '' : `${+m.slice(5)}月${m.endsWith('-01') || !k ? `<br>${m.slice(0, 4)}` : ''}`}</span>`).join('')}</div>
 <details><summary>看表格</summary><table><tr><th>月份</th><th class="r">花費</th></tr>${ms.map((m, k) => `<tr><td>${m}</td><td class="r">${money(vals[k])}</td></tr>`).join('')}</table></details></section>` : ''}
-<div class="two"><section class="panel pad"><h2 style="margin-bottom:6px">用最多的</h2>${s.used.length ? bars(s.used.slice(0, 10), nm, (k, v) => nf(v)) : '<p class="muted">這段期間沒有消耗紀錄。</p>'}</section>
-<section class="panel pad"><h2 style="margin-bottom:6px">花在哪一類</h2>${s.cat.length ? bars(s.cat, k => k, (k, v) => money(v)) : '<p class="muted">這段期間沒有購買紀錄。</p>'}</section></div>`;
+<div class="two"><section class="panel pad"><h2 style="margin-bottom:6px">用最多的</h2>${s.used.length ? bars(s.used.slice(0, 10), nm, (k, v) => nf(v), k => `data-act="item" data-id="${esc(k)}"`) : '<p class="muted">這段期間沒有消耗紀錄。</p>'}</section>
+<section class="panel pad"><h2 style="margin-bottom:6px">花在哪一類</h2>${s.cat.length ? bars(s.cat, k => k, (k, v) => money(v), k => `data-act="stat-cat" data-v="${esc(k)}"`) : '<p class="muted">這段期間沒有購買紀錄。</p>'}</section></div>`;
 }
 
 /* ---------- 設定 ---------- */
@@ -445,14 +445,16 @@ async function connect() {
 
 /* ---------- 對話框 ---------- */
 // 對話框開著時，外面的東西會被蓋住也點不到，所以提示要跟著搬進對話框，放在儲存鍵上面
+let opener = null, pendingExport = null;
 const toastEl = $('#toast'), dock = () => { const h = sheet.open ? $('.foot', sheet) || sheet : document.body; if (toastEl.parentNode !== h) h.append(toastEl); };
 function show(title, body, focus) {
-  document.body.append(toastEl); delete sheet.dataset.item; dirty = false;
-  sheet.innerHTML = `<div class="sh"><h2 id="sheet-t">${esc(title)}</h2><button type="button" class="x" data-act="close">關閉</button></div><div class="sb">${body}</div>`;
+  if (!sheet.open) opener = document.activeElement;
+  document.body.append(toastEl); delete sheet.dataset.item; delete sheet.dataset.limit; pendingExport = null; dirty = false;
+  sheet.innerHTML = `<div class="sh"><h2 id="sheet-t" tabindex="-1">${esc(title)}</h2><button type="button" class="x" data-act="close">關閉</button></div><div class="sb">${body}</div>`;
   sheet.setAttribute('aria-labelledby', 'sheet-t');
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0; kb();
-  if (focus) $(focus, sheet)?.focus();
+  (focus ? $(focus, sheet) : $('#sheet-t', sheet))?.focus({ preventScroll: true });
 }
 const close = () => sheet.open && sheet.close();
 // 點到視窗外面不會關（v1.9.1）。只有按「關閉」、電腦按 Esc、Android 返回才關；填過、選過東西還沒存，先問一次
@@ -472,7 +474,7 @@ askEl.addEventListener('cancel', e => { e.preventDefault(); askEl.close(); });
 const touched = e => { const t = e.target; if (t.closest?.('#sheet form') && t.id !== 'pq' && !(t.name === 'type' && t.closest('#rec'))) dirty = true; };
 sheet.addEventListener('input', touched); sheet.addEventListener('change', touched);
 sheet.addEventListener('cancel', e => { e.preventDefault(); tryClose(); }); // Esc、Android 返回
-sheet.addEventListener('close', () => { if (!sheet.open) { if (askEl.open) askEl.close(); dirty = false; dock(); sheet.innerHTML = ''; kb(); } });
+sheet.addEventListener('close', () => { if (!sheet.open) { if (askEl.open) askEl.close(); dirty = false; pendingExport = null; dock(); sheet.innerHTML = ''; kb(); if (opener?.isConnected && !opener.hidden) opener.focus({ preventScroll: true }); opener = null; } });
 let toastT;
 function toast(msg, ...acts) {
   const el = toastEl; clearTimeout(toastT); dock();
@@ -483,17 +485,17 @@ function toast(msg, ...acts) {
 const hush = () => { clearTimeout(toastT); toastEl.innerHTML = ''; };
 const undoTx = l => () => put({ txs: l.map(t => ({ ...t, deleted: true })) });
 
-function itemSheet(id) {
+function itemSheet(id, limit = 30) {
   const i = getItem(id); if (!i) return;
   const s = D.stock(i.id), st = D.status(i), T = M.isTooth(i), hist = D.txs.filter(t => t.itemId === i.id).sort(M.sortTx);
   const wait = hist.filter(t => t.type === 'in' && (t.arrived || '已到貨') !== '已到貨');
   const info = [['廠別', T ? M.MAKERS[M.makerOf(i)] : ''], ['編號', T ? '' : i.code], ['類別', T ? '' : i.cat], ['品牌', i.brand], ['規格', i.spec], ['警戒線', i.safe ?? '不提醒'], ['備註', i.note]].filter(x => x[1] !== '' && x[1] != null);
-  show(T ? tTitle(i) : i.name, `<div><div class="big"><div><b class="${s.stock <= 0 && st === 'out' ? 'neg' : ''}">${nf(s.stock)}</b></div>${badge(st)}</div><div style="margin-top:12px">${gauge(i, st)}</div>${s.stock < 0 ? '<p class="err" style="margin-top:10px">帳面變成負的，表示有新增沒記到。數一下實際數量再按「盤點」。</p>' : ''}</div>
+  show(T ? tTitle(i) : i.name, `<div><div class="big"><div><b class="${st === 'out' || st === 'neg' ? 'neg' : ''}">${nf(s.stock)}</b></div>${badge(st)}</div><div style="margin-top:12px">${gauge(i, st)}</div>${s.stock < 0 ? '<p class="err" style="margin-top:10px">帳面變成負的，表示有新增沒記到。數一下實際數量再按「盤點」。</p>' : ''}</div>
 <div class="row"><button class="btn main grow" data-act="record" data-type="out" data-id="${esc(i.id)}">消耗</button><button class="btn main grow" data-act="record" data-type="in" data-id="${esc(i.id)}">新增</button><button class="btn grow" data-act="record" data-type="adjust" data-id="${esc(i.id)}">盤點</button></div>
 ${wait.length ? `<div><h3 class="lab">還沒到貨</h3><ul class="panel need" style="border-color:var(--line)">${wait.map(t => `<li><span>${dayLabel(t.date)}，${nf(t.qty)}，${esc(t.arrived)}</span><span></span><button class="btn sm" data-act="arrive" data-from="item" data-ids="${esc(t.id)}">到貨了</button></li>`).join('')}</ul></div>` : ''}
 <dl class="info">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div><button class="link" data-act="edit-item" data-id="${esc(i.id)}">${T ? '修改警戒線與備註' : '修改品項'}</button></div>
-<div><h3 class="lab">紀錄</h3>${hist.length ? `<ul class="panel log">${hist.slice(0, 30).map(t => txRow(t, false)).join('')}</ul>` : '<p class="muted">還沒有紀錄。</p>'}</div>`);
-  sheet.dataset.item = i.id;
+<div><h3 class="lab">紀錄${hist.length ? `（${hist.length} 筆）` : ''}</h3>${hist.length ? `<ul class="panel log">${hist.slice(0, limit).map(t => txRow(t, false)).join('')}</ul>${hist.length > limit ? `<p style="margin-top:10px"><button type="button" class="btn sm" data-act="item-more" data-id="${esc(i.id)}" data-limit="${limit + 30}">再看 30 筆（共 ${hist.length} 筆）</button></p>` : ''}` : '<p class="muted">還沒有紀錄。</p>'}</div>`);
+  sheet.dataset.item = i.id; sheet.dataset.limit = limit;
 }
 
 function itemForm(id) {
@@ -715,15 +717,27 @@ function buyText(list) {
 /* ---------- Excel ---------- */
 let xl;
 const loadXL = () => xl ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/exceljs.min.js'; s.onload = () => ok(window.ExcelJS); s.onerror = () => { xl = null; no(new Error('Excel 元件載入失敗，檢查網路後再試一次')); }; document.head.append(s); });
-async function doExport() {
+const dlFile = (file, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+async function doExport(force = false) {
+  if (IN_APP && !force) {
+    show('匯出 Excel', `<p>${IN_APP} 內建瀏覽器可能無法存檔，建議換用 Safari 或 Chrome 打開再匯出。</p><div class="row"><a class="btn main grow" href="${esc(outURL())}">用瀏覽器打開</a><button type="button" class="btn grow" data-act="export-force">還是試試下載</button></div>`);
+    return;
+  }
   try {
     const X = await loadXL(), buf = await buildWorkbook(X, state).xlsx.writeBuffer();
     const name = `牙材管理_${M.today().replaceAll('-', '')}.xlsx`, type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     const file = new File([buf], name, { type });
     if (navigator.standalone && navigator.canShare?.({ files: [file] })) { // iPhone 主畫面版用分享選單存檔
-      try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
+      try { await navigator.share({ files: [file] }); }
+      catch (e) {
+        if (e.name === 'AbortError') return;
+        show('匯出 Excel', `<p>檔案已經準備好（${esc(name)}），再點一次按鈕就可以儲存或分享。</p><div class="row"><button type="button" class="btn main grow" data-act="export-share">儲存／分享檔案</button><button type="button" class="btn grow" data-act="export-dl">直接下載</button></div>`);
+        pendingExport = { file, name };
+        return;
+      }
     } else {
-      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      dlFile(file, name);
+      if (IN_APP) { close(); toast(`已嘗試下載 ${name}；如果沒存到，請改用 Safari 或 Chrome 匯出`); return; }
     }
     await setMeta('lastExport', Date.now()); render(); toast(`已匯出 ${name}`);
   } catch (e) { console.error(e); toast('匯出失敗：' + e.message); }
@@ -738,14 +752,14 @@ async function readFile(file) {
   } catch (e) { console.error(e); show('匯入 Excel', `<p class="err">讀不到這個檔案。要是 .xlsx 格式；Google 試算表請先用「檔案 → 下載 → Microsoft Excel」存成 .xlsx。</p><button class="btn main" data-act="import">換一個檔案</button>`); }
 }
 function drawImport() {
-  const p = imp.plan = planImport(state, imp.parsed, imp.mode, imp.back), none = !p.items.length && !p.txs.length, has = D.items.length || D.txs.length, dl = (k, v) => `<dt>${k}</dt><dd><b>${v}</b></dd>`;
+  const p = imp.plan = planImport(state, imp.parsed, imp.mode, imp.back), nothing = !p.items.length && !p.txs.length && !p.removed && !(p.goneItems?.length), has = D.items.length || D.txs.length, dl = (k, v) => `<dt>${k}</dt><dd><b>${v}</b></dd>`;
   show('匯入 Excel', `<p class="muted">${esc(imp.name)}</p>
 ${has && imp.parsed.sheets.length ? `<div class="seg"><label><input type="radio" name="imode" value="merge"${imp.mode === 'merge' ? ' checked' : ''}>合併進來</label><label><input type="radio" name="imode" value="replace"${imp.mode === 'replace' ? ' checked' : ''}>整份取代</label></div><p class="small muted" style="margin-top:-8px">${imp.mode === 'merge' ? '新的加進來，改過的更新，匯入過的不會重複。你在 Excel 刪掉的列，這裡不會跟著刪。' : '以檔案內容為準，檔案裡沒有的品項和紀錄都會移除。'}</p>` : ''}
-${imp.parsed.sheets.length ? `<dl class="info">${dl('新品項', p.newItems)}${p.updItems ? dl('更新品項', p.updItems) : ''}${dl('新紀錄', p.newTxs)}${p.updTxs ? dl('更新紀錄', p.updTxs) : ''}${p.dup ? dl('已經有、不重複匯入', p.dup) : ''}${p.removed ? dl('移除紀錄', p.removed) : ''}</dl>` : ''}
+${imp.parsed.sheets.length ? `<dl class="info">${dl('新品項', p.newItems)}${p.updItems ? dl('更新品項', p.updItems) : ''}${dl('新紀錄', p.newTxs)}${p.updTxs ? dl('更新紀錄', p.updTxs) : ''}${p.dup ? dl('已經有、不重複匯入', p.dup) : ''}${p.removedItems ? dl('移除品項', p.removedItems) : ''}${p.removed ? dl('移除紀錄', p.removed) : ''}</dl>` : ''}
 ${p.gone ? `<label class="ck"><input type="checkbox" name="iback"${imp.back ? ' checked' : ''}><span>以前刪掉的 ${p.gone} 筆也加回來</span></label>` : ''}
 ${p.created.length ? `<p class="after">主檔裡沒有、會自動補建：${p.created.map(esc).join('、')}</p>` : ''}
 ${p.warnings.length ? `<div><h3 class="lab">要注意 ${p.warnings.length} 處</h3><ul class="warnlist">${p.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
-<div class="foot"><div class="row"><button class="btn main grow" data-act="import-go" ${none && !p.removed ? 'disabled' : ''}>${none && !p.removed ? '沒有要匯入的內容' : imp.mode === 'replace' ? '整份取代' : '匯入'}</button><button class="btn" data-act="import">換一個檔案</button></div></div>`);
+<div class="foot"><div class="row"><button class="btn main grow" data-act="import-go" ${nothing ? 'disabled' : ''}>${nothing ? '沒有要匯入的內容' : imp.mode === 'replace' ? '整份取代' : '匯入'}</button><button class="btn" data-act="import">換一個檔案</button></div></div>`);
 }
 async function goImport() {
   const p = imp.plan; await setMeta('snapshot', { at: Date.now(), items: state.items, txs: state.txs });
@@ -760,7 +774,7 @@ const acts = {
   'ask-stay': () => askEl.close(),
   'ask-close': () => { askEl.close(); close(); },
   record: d => recordSheet({ type: d.type || 'out', itemId: d.id || null }),
-  item: d => itemSheet(d.id), 'new-item': () => itemForm(), 'edit-item': d => itemForm(d.id), 'edit-tx': d => recordSheet({ txId: d.id }), 'edit-batch': d => recordSheet({ batchId: d.id }),
+  item: d => itemSheet(d.id), 'item-more': d => { const y = sheet.scrollTop; itemSheet(d.id, +d.limit); sheet.scrollTop = y; }, 'new-item': () => itemForm(), 'edit-item': d => itemForm(d.id), 'edit-tx': d => recordSheet({ txId: d.id }), 'edit-batch': d => recordSheet({ batchId: d.id }),
   async use1(d) {
     if (D.stock(d.id).stock < 1) { recordSheet({ type: 'out', itemId: d.id }); return toast('帳面上已經沒有了，確認數量再存'); }
     const t = { id: M.uid(), type: 'out', itemId: d.id, date: M.today(), qty: 1, use: '', note: '' }, i = D.byId.get(d.id); await put({ txs: [t] }); toast(`已記：${i.name} 今天消耗 1，剩 ${nf(D.stock(i.id).stock)}`, ['復原', undoTx([t])], ['補細節', () => recordSheet({ txId: t.id })]);
@@ -801,13 +815,20 @@ const acts = {
   },
   async 'cat-del-go'(d) { const to = $('#cat-to').value, u = await moveCat(d.c, to, allCats().filter(c => c !== d.c)); close(); toast(`已刪除類別「${d.c}」，品項搬到「${to}」`, ['復原', u]); },
   'hide-hint': () => { sessionStorage.hint = 1; render(); },
-  tmode: d => { hush(); keepCart(); ui.mode = d.v; if (d.v !== 'view') ui.last = d.v; ui.sel = null; render(); }, 'cart-clear': () => { clearCart(); render(); },
+  tmode: d => { hush(); keepCart(); ui.mode = d.v; if (d.v !== 'view') ui.last = d.v; ui.sel = null; render(); },
+  'cart-clear': () => {
+    keepCart();
+    const n = sumOf(ui.cart), had = ui.cart.size || Object.keys(ui.cf).length;
+    const snap = had ? { cart: new Map(ui.cart), cf: { ...ui.cf }, mode: ui.mode === 'view' ? ui.last : ui.mode } : null;
+    clearCart(); render();
+    if (snap) toast(n ? `已清掉剛剛點的 ${n} 顆` : '已取消填寫', ['復原', () => { ui.cart = snap.cart; ui.cf = snap.cf; ui.mode = snap.mode; render(); }]);
+  },
   'cart-more': () => { const c = $('#cart'), p = $('[name^=price]', c); c.scrollIntoView({ block: 'start' }); if (p) { p.focus(); p.select(); } }, // 欄位在牙位圖下面，直接帶過去
   tooth: d => { const n = +d.n, k = ui.maker + n; if (ui.mode === 'view') return itemSheet(M.toothId(n, ui.maker)); keepCart(); ui.cart.set(k, (ui.cart.get(k) || 0) + 1); render(); $(`.t[data-n="${n}"]`)?.focus({ preventScroll: true }); },
   tmaker: d => { hush(); keepCart(); ui.maker = d.v; ui.sel = null; render(); },
   'cart-less': d => { const k = d.n, v = ui.cart.get(k) - 1; keepCart(); v > 0 ? ui.cart.set(k, v) : ui.cart.delete(k); render(); },
   'tooth-safe': () => { const m = ui.maker, n = M.MAKERS[m]; show(`${n} ${m} 膠牙警戒線`, `<form id="tsafe" data-m="${m}" style="display:grid;gap:14px"><label class="f"><span>${n}每個牙位低於幾顆要提醒</span><input name="safe" inputmode="decimal" value="${esc(Store.pref(M.safeKey(m)) ?? '')}" placeholder="空白就不提醒"></label><div class="chips"><label><input type="radio" name="scope" value="used" checked>${n}記過的牙位，之後新記的也套用</label><label><input type="radio" name="scope" value="all">${n}全部 32 個牙位</label></div><p class="muted small">只改${n}，${M.MAKERS[m === 'O' ? 'T' : 'O']}要在上面切過去另外設定。個別牙位要不一樣，點牙位後按「修改警戒線與備註」。</p><p class="err" hidden></p><button class="btn main">套用</button></form>`, '[name=safe]'); },
-  ltype: d => { ui.logType = d.v; ui.logLimit = 80; render(); }, more: () => { ui.logLimit += 80; render(); }, period: d => { ui.period = d.v; render(); },
+  ltype: d => { ui.logType = d.v; ui.logLimit = 80; render(); }, 'clear-log': () => { ui.logType = ''; ui.logQ = ''; ui.logLimit = 80; render(); }, more: () => { ui.logLimit += 80; render(); }, period: d => { ui.period = d.v; render(); }, 'stat-cat': d => { if (d.v === M.TOOTH_CAT) { location.hash = 'teeth'; return; } ui.cat = d.v; ui.st = ''; ui.q = ''; location.hash = 'stock'; },
   step: d => { const i = $('#rec').elements.qty, v = parseNum(i.value) || 0; const neg = $('#rec').dataset.type === 'adjust' && !rAbs($('#rec')); i.value = neg ? M.round(v + +d.v) : Math.max($('#rec').dataset.type === 'adjust' ? 0 : 1, M.round(v + +d.v)); syncRec(); },
   // 單價：自己填過的不動，只有空白或自動帶出來的才換成這個品項上次的單價
   pick: d => { pickId = d.id; drawPick(); const f = $('#rec'), p = f.elements.price; if (!f.dataset.tx && (p.dataset.auto || !p.value)) { p.value = lastOf(d.id); p.dataset.auto = '1'; } if (f.dataset.type === 'adjust' && !f.dataset.tx) f.elements.qty.value = D.stock(d.id).stock; syncRec(); },
@@ -825,8 +846,21 @@ const acts = {
   },
   'save-next': () => saveRec($('#rec'), true),
   'undo-ask': () => { const at = state.meta.snapshot.at, n = D.txs.filter(t => (t.updatedAt || 0) > at + 60000).length; show('復原上次匯入', `<p>會回到匯入前的樣子。${n ? `匯入之後又新增或修改過的 ${n} 筆紀錄也會一起消失，` : ''}復原後不能再改回來。</p><div class="row"><button class="btn danger grow" data-act="undo-import">復原</button><button class="btn grow" data-act="close">不要復原</button></div>`); },
-  export: doExport, import: doImport, 'import-go': goImport, 'undo-import': undoImport,
-  theme: d => { try { d.v ? localStorage.setItem('dm-theme', d.v) : localStorage.removeItem('dm-theme'); } catch {} d.v ? document.documentElement.dataset.theme = d.v : delete document.documentElement.dataset.theme; render(); },
+  export: () => doExport(), 'export-force': () => { close(); return doExport(true); },
+  'export-share'() {
+    const p = pendingExport; if (!p) return;
+    // 同步呼叫 navigator.share 才能保留 Safari 的點擊手勢
+    navigator.share({ files: [p.file] }).then(async () => {
+      pendingExport = null; await setMeta('lastExport', Date.now()); close(); render(); toast(`已匯出 ${p.name}`);
+    }, async e => {
+      if (e?.name === 'AbortError') return;
+      try { dlFile(p.file, p.name); pendingExport = null; await setMeta('lastExport', Date.now()); close(); render(); toast(`已匯出 ${p.name}`); }
+      catch (err) { toast('匯出失敗：' + err.message); }
+    });
+  },
+  async 'export-dl'() { const p = pendingExport; if (!p) return; dlFile(p.file, p.name); pendingExport = null; await setMeta('lastExport', Date.now()); close(); render(); toast(`已匯出 ${p.name}`); },
+  import: doImport, 'import-go': goImport, 'undo-import': undoImport,
+  theme: d => { try { d.v ? localStorage.setItem('dm-theme', d.v) : localStorage.removeItem('dm-theme'); } catch {} window.applyTheme ? window.applyTheme(d.v) : (d.v ? document.documentElement.dataset.theme = d.v : delete document.documentElement.dataset.theme); render(); },
   wipe: () => show('清除全部資料', `<p>會刪掉${acct ? '帳號裡的所有品項、膠牙和紀錄，其他登入的裝置也會一起清掉' : '這台裝置上的所有品項、膠牙和紀錄'}，刪了就救不回來。建議先匯出一份 Excel。</p><div class="row"><button class="btn grow" data-act="export">先匯出 Excel</button><button class="btn danger grow" data-act="wipe-go">全部刪除</button></div>`),
   async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPref('toothSafe', null); await Store.setPref('toothSafeT', null); await Store.setPref('cats', null); } else await Store.empty(Store.GUEST); clearCart(); close(); render(); toast('已清除全部資料'); },
   reload: () => location.reload(), update: () => { checkUpdate(); }, refresh: () => { refresh(); },
@@ -871,6 +905,7 @@ async function refresh() {
   if (upBusy) return; upBusy = 'refresh'; redrawSet();
   try {
     let w; try { ({ w } = await look(r)); } catch { return toast('現在連不到網路，晚點再更新。'); }
+    if (ui.newVer) return location.reload();
     if (w ? await ready(w) : await redownload(r.active)) { if (!w) ls.set('dm-fresh', '1'); return location.reload(); }
     toast(w ? '新版還沒下載完，晚點再試一次。' : '網站檔案沒有下載完，晚點再試一次。現在的版本照樣能用。');
   } finally { upBusy = ''; redrawSet(); }
@@ -925,7 +960,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.install = 
 onChange(src => {
   if (gate) return;
   if (src === 'remote') softRender(); else { keepCart(); render(); }
-  if (sheet.open && sheet.dataset.item) { derive(); const y = sheet.scrollTop; itemSheet(sheet.dataset.item); sheet.scrollTop = y; } // 開著的品項頁跟著更新
+  if (sheet.open && sheet.dataset.item) { derive(); const y = sheet.scrollTop; itemSheet(sheet.dataset.item, +(sheet.dataset.limit || 30)); sheet.scrollTop = y; } // 開著的品項頁跟著更新
 });
 // app 常常開著好幾天：回到畫面時換成今天的日期、確認資料庫還連著、順便看有沒有新版
 let day = M.today(), looked = Date.now();
@@ -955,9 +990,9 @@ try {
   navigator.storage?.persist?.();
 } catch (e) { console.error(e); view.innerHTML = `<div class="panel empty"><h2>開不了資料庫</h2><p>這個瀏覽器不讓網頁存資料，常見原因是無痕模式。請用一般視窗開啟。</p></div>`; }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  const had = !!navigator.serviceWorker.controller;
+  let had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => { if (had) return look(r).catch(() => {}); ls.set('dm-check', JSON.stringify({ at: Date.now(), from: APP_VERSION, v: null })); }).catch(console.error); // 打開就檢查一次；第一次打開剛下載好，本來就是最新
-  navigator.serviceWorker.addEventListener('controllerchange', async () => { if (!had) return; ui.newVer = await askVer(navigator.serviceWorker.controller); softRender(); }); // 最上面出現「有新版，點這裡更新」，設定分頁亮點
+  navigator.serviceWorker.addEventListener('controllerchange', async () => { if (!had) { had = true; return; } ui.newVer = await askVer(navigator.serviceWorker.controller); softRender(); }); // 最上面出現「有新版，點這裡更新」，設定分頁亮點
 }
 // 換成新版後第一次打開，說一聲現在是哪一版；第一次用的人不用說
 const ver = ls.get('dm-ver');

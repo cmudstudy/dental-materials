@@ -51,9 +51,13 @@ export function buildWorkbook(ExcelJS, st) {
 
   // 目前庫存用「品名」對，不用編號：原表就是因為漏填編號才沒算進去
   const w1 = sheet(S.items, [['編號', 9], ['類別', 11], ['品名', 28], ['品牌', 14], ['規格', 20], ['期初庫存', 10], ['目前庫存', 10], ['安全庫存警戒線', 15], ['庫存狀態', 11], ['備註 / 保養禁忌', 40]],
-    goods.map((i, k) => { const r = k + 2, s = sm.get(i.id).stock; return [i.code, i.cat, i.name, i.brand || null, i.spec || null, Number(i.opening) || 0,
-      f(`F${r}+SUMIFS(${col(S.buy, 'D')},${col(S.buy, 'C')},C${r},${col(S.buy, 'K')},"已到貨")-SUMIFS(${col(S.use, 'D')},${col(S.use, 'C')},C${r})+SUMIFS(${col(S.adj, 'D')},${col(S.adj, 'C')},C${r})`, s),
-      num(i.safe), f(statusF(`G${r}`, `H${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, i.id]; }));
+    goods.map((i, k) => {
+      const r = k + 2, s = sm.get(i.id).stock;
+      const crit = /[~*?]|^[<>=]/.test(i.name) ? `"="&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(C${r},"~","~~"),"*","~*"),"?","~?")` : `C${r}`;
+      return [i.code, i.cat, i.name, i.brand || null, i.spec || null, Number(i.opening) || 0,
+        f(`F${r}+SUMIFS(${col(S.buy, 'D')},${col(S.buy, 'C')},${crit},${col(S.buy, 'K')},"已到貨")-SUMIFS(${col(S.use, 'D')},${col(S.use, 'C')},${crit})+SUMIFS(${col(S.adj, 'D')},${col(S.adj, 'C')},${crit})`, s),
+        num(i.safe), f(statusF(`G${r}`, `H${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, i.id];
+    }));
   colorStatus(w1, 'I2:I1000');
 
   const buy = pick('in', false);
@@ -233,7 +237,7 @@ const TKC = TK.filter(k => k !== 'qty'); // 盤點有實際數到時，差幾個
 
 // back：檔案裡有以前刪掉的紀錄（按復原、清除全部、刪品項都會留記號）時，要不要一起加回來
 export function planImport(st, parsed, mode = 'merge', back = true) {
-  const plan = { mode, items: [], txs: [], newItems: 0, updItems: 0, newTxs: 0, updTxs: 0, dup: 0, gone: 0, created: [], warnings: [...parsed.warnings], removed: 0 };
+  const plan = { mode, items: [], txs: [], newItems: 0, updItems: 0, newTxs: 0, updTxs: 0, dup: 0, gone: 0, created: [], warnings: [...parsed.warnings], removed: 0, removedItems: 0 };
   const replace = mode === 'replace';
   const cur = replace ? [] : live(st.items);
   const pool = new Map(cur.map(i => [i.id, { ...i }]));
@@ -302,6 +306,7 @@ export function planImport(st, parsed, mode = 'merge', back = true) {
     plan.goneItems = live(st.items).filter(i => !ids.has(i.id)).map(i => ({ ...i, deleted: true }));
     plan.goneTxs = live(st.txs).filter(t => !keep.has(t.id)).map(t => ({ ...t, deleted: true }));
     plan.removed = plan.goneTxs.length;
+    plan.removedItems = plan.goneItems.filter(i => !isTooth(i)).length;
   }
   return plan;
 }

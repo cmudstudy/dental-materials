@@ -59,9 +59,8 @@ export const byWhen = (a, b) => whenOf(a).localeCompare(whenOf(b)) || (a.created
 export function stockMap(items, txs) {
   const m = new Map(live(items).map(i => [i.id, { stock: Number(i.opening) || 0, coming: 0, used: 0, sold: 0 }]));
   const delta = new Map();
-  for (const t of live(txs).slice().sort(byWhen)) {
+  for (const t of live(txs).filter(t => m.has(t.itemId)).sort(byWhen)) {
     const s = m.get(t.itemId);
-    if (!s) continue;
     const q = Number(t.qty) || 0;
     if (t.type === 'in') { if (arrivedIn(t)) s.stock += q; else s.coming += q; }
     else if (t.type === 'out') { s.stock -= q; if (isSale(t)) s.sold += q; else s.used += q; }
