@@ -372,14 +372,35 @@ window.ev9y=y1;ev9('pointerdown',y0);await new Promise(r=>setTimeout(r,600));win
 
     # 版本號和上架的日期、時間：設定頁、換成新版後第一次打開、檢查更新、有新版本
     info = json.loads(re.search(r"const INFO = (.*);", (ROOT / "sw.js").read_text())[1]); ok(re.fullmatch(r"\d{4}-\d\d-\d\d", info["date"]) and re.fullmatch(r"\d\d:\d\d", info["time"]), f"上架的日期和時間分開放，1.8.0 的頁面才看得懂日期 {info}")
-    fresh(); ok(g.inner_text("#toast") == "", "第一次用不會說已更新"); go("settings"); ok(f"版本 {VER}" in g.inner_text("#view"), f"設定寫出版本號、上架日期和時間 {VER}")
+    fresh(); ok(g.inner_text("#toast") == "", "第一次用不會說已更新"); go("settings"); t = g.inner_text("#ver"); v, d, tm = re.search(r"APP_VERSION = '([^']+)', APP_DATE = '([^']+)', APP_TIME = '([^']+)'", (ROOT / "js/app.js").read_text()).groups()
+    ok(re.search(rf"目前版本\s*v{re.escape(v)}", t) and re.search(rf"上架時間\s*{d} {tm}", t) and "上次檢查" in t, f"設定的「版本與更新」寫出版本號、上架日期和時間 {t!r}")
+    ok(g.eval_on_selector_all("#ver .btn", "l=>l.map(b=>b.textContent)") == ["檢查更新", "手動更新"] and "最上面出現「有新版，點這裡更新」" in t, "有檢查更新、手動更新兩顆鈕和說明")
+    ok(g.evaluate("[...document.querySelectorAll('#view > section')].at(-1).id") != "ver" and "版本 1" not in g.inner_text("#view"), "版本與更新放在清除資料上面，底下那行小字拿掉")
     g.evaluate("localStorage.setItem('dm-ver','1.7.1')"); g.reload(); wait_txt(f"已更新到 {VER}"); ok(True, "換成新版後第一次打開，說現在是哪一版"); shot("43-updated"); g.reload(); g.wait_for_selector("#tabs a"); g.wait_for_timeout(200); ok(g.inner_text("#toast") == "", "只說一次")
     g.evaluate("localStorage.removeItem('dm-ver');localStorage.setItem('dm-mode','guest')"); g.reload(); wait_txt(f"已更新到 {VER}"); ok(True, "從 1.7.1 以前更新上來也會說")
     if KIND == "chromium":
-        g.evaluate("navigator.serviceWorker.ready.then(()=>1)"); g.wait_for_timeout(500); g.reload(); go("settings"); act("update"); wait_txt(f"已經是最新版 {VER}"); ok(True, "檢查更新，寫出目前是哪一版"); calm()
+        vs = lambda: g.inner_text("#ver-seen")
+        g.evaluate("navigator.serviceWorker.ready.then(()=>1)"); g.wait_for_timeout(500); g.reload(); go("settings"); g.wait_for_timeout(400); ok(vs().endswith("已經是最新"), f"打開 App 就檢查一次，記下上次檢查 {vs()}")
+        g.evaluate("localStorage.removeItem('dm-check')"); go("stock"); go("settings"); ok(vs() == "還沒檢查過", "沒檢查過就寫還沒檢查過")
+        act("update"); wait_txt(f"已經是最新版 {VER}"); ok(True, "檢查更新，寫出目前是哪一版"); ok(re.fullmatch(r"\d+/\d+ \d\d:\d\d · 已經是最新", vs()), f"上次檢查寫時間和已經是最新 {vs()}"); calm(); shot("44-ver"); noover("版本與更新")
+        # 手動更新，沒有新版：整份重新下載再重新整理，資料不動
+        before = snap(); g.evaluate("window.mark=1")
+        with g.expect_navigation(): act("refresh")
+        wait_txt("已重新下載網站檔案"); ok(g.evaluate("window.mark") is None and snap() == before, "沒有新版時手動更新會重新下載、重新整理，資料不動"); calm()
+        g.context.set_offline(True); go("settings"); act("refresh"); wait_txt("現在連不到網路，晚點再更新"); ok(g.locator("#ver [data-act=refresh]").inner_text() == "手動更新", "沒網路時手動更新什麼都不動"); calm()
+        act("update"); wait_txt("現在連不到網路，晚點再檢查"); calm(); g.context.set_offline(False)
+        # 有新版：找到時寫版本號，下載好最上面出現提示，不另外跳通知
         SWAP["/sw.js"] = (re.sub(r"const INFO = .*", 'const INFO = {"version": "9.9.9", "date": "2027-01-03", "time": "08:05"};', re.sub(r"const CACHE = .*", "const CACHE = 'dental-materials-next';", (ROOT / "sw.js").read_text())) + "self.addEventListener('install',e=>e.waitUntil(new Promise(r=>setTimeout(r,900))));").encode()
-        act("update"); wait_txt("找到新版本 9.9.9（2027/1/3 08:05 上架），下載好會通知你"); ok(True, "找到新版本時寫出版本號、上架日期和時間"); g.wait_for_selector("#toast >> text=有新版本 9.9.9（2027/1/3 08:05 上架）"); t = g.inner_text("#view")
-        ok(f"版本 {VER}" in t and "有新版本 9.9.9（2027/1/3 08:05 上架）" in t and "重新整理，換成新版" in t, "設定同時寫出現在和新的那一版"); ok(g.locator("#tabs .dot.new").bounding_box()["width"] < 12, "設定上的新版本圓點是小圓點"); calm(); g.evaluate("scrollTo(0,99999)"); shot("44-newver"); noover("有新版本"); SWAP.pop("/sw.js")
+        act("update"); wait_txt("找到新版本 9.9.9（2027/1/3 08:05 上架），下載好會在最上面提示"); ok(True, "找到新版本時寫出版本號、上架日期和時間"); calm(); g.wait_for_selector(".newbar >> text=有新版，點這裡更新")
+        ok(g.inner_text("#toast") == "" and vs().endswith("有新版 v9.9.9"), f"下載好最上面出現提示、不另外跳通知，上次檢查寫有新版 {vs()}"); ok(g.locator("#tabs .dot.new").bounding_box()["width"] < 12, "設定上的新版本圓點是小圓點")
+        go("stock"); ok(g.locator("#view > .newbar").count() == 1, "別的分頁最上面也有提示"); shot("44b-newbar"); noover("有新版本"); g.evaluate("window.mark=1")
+        with g.expect_navigation(): g.click(".newbar")
+        g.wait_for_selector("#tabs a"); ok(g.evaluate("window.mark") is None and not g.locator(".newbar").count(), "點提示就換新版")
+        # 手動更新，有新版：等它下載好直接換
+        SWAP["/sw.js"] = SWAP["/sw.js"].replace(b"9.9.9", b"9.9.10").replace(b"dental-materials-next", b"dental-materials-next2"); go("settings"); g.evaluate("window.mark=1")
+        with g.expect_navigation(timeout=15000): act("refresh")
+        g.wait_for_selector("#tabs a"); g.wait_for_timeout(300); ok(g.evaluate("window.mark") is None, "手動更新有重新整理")
+        ok(not g.locator(".newbar").count() and "已重新下載" not in g.inner_text("#toast"), "有新版時手動更新會直接換過去"); SWAP.pop("/sw.js")
 
     # 帳號方塊：手動同步
     tw = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))

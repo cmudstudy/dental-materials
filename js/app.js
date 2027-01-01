@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.10.3', APP_DATE = '2027-01-01', APP_TIME = '01:37'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.11.0', APP_DATE = '2027-01-01', APP_TIME = '11:15'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -78,7 +78,7 @@ function render() {
   derive();
   const t = tab();
   $('#tabs').innerHTML = TABS.map(([k, n, p]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>${n}${k !== 'settings' ? '' : acct && Cloud.status().err ? '<i class="dot bad" aria-label="同步有問題"></i>' : ui.newVer ? '<i class="dot new" aria-label="有新版本"></i>' : ''}</a>`).join('');
-  view.innerHTML = { stock: vStock, teeth: vTeeth, log: vLog, stats: vStats, settings: vSettings }[t]();
+  view.innerHTML = (ui.newVer ? '<button class="newbar" data-act="reload">有新版，點這裡更新</button>' : '') + { stock: vStock, teeth: vTeeth, log: vLog, stats: vStats, settings: vSettings }[t]();
   $('#fab').hidden = t === 'teeth' || t === 'settings';
   if (lastTab !== t) { scrollTo(0, 0); lastTab = t; }
   if (ui.toCats && t === 'settings') { ui.toCats = false; $('#cats').scrollIntoView(); }
@@ -235,8 +235,19 @@ ${sn ? `<p style="margin-top:12px"><button class="link" data-act="undo-ask">復�
 ${vCats()}
 <section class="panel pad"><h2 style="margin-bottom:8px">外觀</h2><div class="seg" role="group" aria-label="外觀" style="max-width:360px">${[['', '跟系統'], ['light', '淺色'], ['dark', '深色']].map(([k, n]) => `<button data-act="theme" data-v="${k}" aria-pressed="${th === k}">${n}</button>`).join('')}</div></section>
 <section class="panel pad"><h2>裝到手機</h2><p class="muted small" style="margin-top:4px">${matchMedia('(display-mode: standalone)').matches ? '已經用 app 的方式開啟。' : 'iPhone：用 Safari 開啟，按分享，選「加入主畫面」。Android：用 Chrome 開啟，按右上選單，選「安裝應用程式」。沒有網路也能用。iPhone 的主畫面版和 Safari 是分開的，安裝後要在主畫面版再登入一次；沒登入的話，請先安裝再開始記。'}</p>${ui.install ? '<button class="btn" style="margin-top:10px" data-act="install">安裝到這台裝置</button>' : ''}</section>
-<section class="panel pad"><h2>清除資料</h2><p class="muted small" style="margin:4px 0 12px">刪掉${acct ? '帳號裡' : '這台裝置上'}的 ${D.goods.length} 個品項、${D.txs.length} 筆紀錄。</p><button class="btn danger" data-act="wipe">清除全部資料</button></section>
-<p class="muted small" style="margin-top:20px">版本 ${verText()}　${ui.newVer ? `<br>有${esc(newText(ui.newVer))}　` : ''}<button class="link" data-act="update">${ui.newVer ? '重新整理，換成新版' : '檢查更新'}</button></p>`;
+${vVersion()}
+<section class="panel pad"><h2>清除資料</h2><p class="muted small" style="margin:4px 0 12px">刪掉${acct ? '帳號裡' : '這台裝置上'}的 ${D.goods.length} 個品項、${D.txs.length} 筆紀錄。</p><button class="btn danger" data-act="wipe">清除全部資料</button></section>`;
+}
+// 版本與更新：上次檢查記在這台裝置（開 App、隔一小時回到畫面、按檢查更新都會記）；記的時候是哪一版，換版後舊的「有新版」就不算
+const lastCheck = () => { try { return JSON.parse(ls.get('dm-check')); } catch { return null; } };
+const clock = t => { const d = new Date(t), p = n => String(n).padStart(2, '0'); return `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '/'}${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+function vVersion() {
+  const c = lastCheck(), nv = ui.newVer || (c?.v && c.from === APP_VERSION ? c.v : null);
+  const seen = c?.at ? `${clock(c.at)} · ${nv ? `有新版${nv.version ? ' v' + esc(nv.version) : ''}` : '已經是最新'}` : '還沒檢查過';
+  return `<section class="panel pad" id="ver"><h2 style="margin-bottom:8px">版本與更新</h2><dl class="info">
+<dt>目前版本</dt><dd>v${APP_VERSION}</dd><dt>上架時間</dt><dd>${APP_DATE} ${APP_TIME}</dd><dt>上次檢查</dt><dd id="ver-seen">${seen}</dd></dl>
+<div class="row" style="margin-top:12px"><button class="btn" data-act="update"${upBusy ? ' disabled' : ''}>${upBusy === 'update' ? '檢查中…' : '檢查更新'}</button><button class="btn main" data-act="refresh"${upBusy ? ' disabled' : ''}>${upBusy === 'refresh' ? '更新中…' : '手動更新'}</button></div>
+<p class="muted small" style="margin-top:12px">打開 App 時會自動檢查，有新版會在最上面出現「有新版，點這裡更新」。手動更新：有新版就馬上換；沒有新版也會重新下載網站檔案，畫面怪怪的或一直是舊版時可以按。記的資料不會受影響。</p></section>`;
 }
 
 /* ---------- 類別 ---------- */
@@ -818,7 +829,7 @@ const acts = {
   theme: d => { try { d.v ? localStorage.setItem('dm-theme', d.v) : localStorage.removeItem('dm-theme'); } catch {} d.v ? document.documentElement.dataset.theme = d.v : delete document.documentElement.dataset.theme; render(); },
   wipe: () => show('清除全部資料', `<p>會刪掉${acct ? '帳號裡的所有品項、膠牙和紀錄，其他登入的裝置也會一起清掉' : '這台裝置上的所有品項、膠牙和紀錄'}，刪了就救不回來。建議先匯出一份 Excel。</p><div class="row"><button class="btn grow" data-act="export">先匯出 Excel</button><button class="btn danger grow" data-act="wipe-go">全部刪除</button></div>`),
   async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPref('toothSafe', null); await Store.setPref('toothSafeT', null); await Store.setPref('cats', null); } else await Store.empty(Store.GUEST); clearCart(); close(); render(); toast('已清除全部資料'); },
-  reload: () => location.reload(), update: () => { checkUpdate(); },
+  reload: () => location.reload(), update: () => { checkUpdate(); }, refresh: () => { refresh(); },
   'sign-in': () => { Cloud.signIn().then(m => { if (m) setGate('out', { msg: m }); }).catch(e => { console.error(e); setGate('out', { msg: '登入沒有成功，請再試一次。' }); }); },
   guest: () => { ls.set('dm-mode', 'guest'); location.reload(); }, 'to-login': () => { ls.del('dm-mode'); location.reload(); },
   sync: () => { syncNow(); }, 'share-url': () => { shareURL(); }, 'copy-url': () => { copyURL('已複製網址，打開 Safari 或 Chrome 貼上'); }, // 不等它做完，這段時間別的按鈕照樣能按
@@ -833,13 +844,38 @@ const acts = {
 let busy = false;
 const lost = () => toast('資料庫斷線了，剛剛那筆還沒存。重新開啟後再記一次。', ['重新開啟', () => location.reload()]);
 async function run(fn, ...a) { if (busy) return; busy = true; try { await fn(...a); } catch (e) { console.error(e); e?.lost ? lost() : toast('沒有存成功：' + (e?.message || e)); } finally { busy = false; } }
+let upBusy = ''; // 正在檢查或手動更新，按鈕先停用
+const redrawSet = () => { if (tab() === 'settings') softRender(); };
+// 檢查一次並記下來；連不到網路就丟錯
+async function look(r) {
+  await r.update();
+  const w = r.installing || r.waiting, v = w ? await askVer(w) : null;
+  ls.set('dm-check', JSON.stringify({ at: Date.now(), from: APP_VERSION, v })); redrawSet();
+  return { w, v };
+}
 async function checkUpdate() {
   if (ui.newVer) return location.reload();
   const r = await navigator.serviceWorker?.getRegistration(); if (!r) return location.reload();
-  try { await r.update(); } catch { return toast('現在連不到網路，晚點再檢查。'); }
-  const w = r.installing || r.waiting; if (!w) return toast(`已經是最新版 ${verText()}`);
-  const v = await askVer(w); if (!ui.newVer) toast(`找到${newText(v)}，下載好會通知你。`); // 等回答的時候可能已經下載好、通知過了
+  if (upBusy) return; upBusy = 'update'; redrawSet();
+  try {
+    const { w, v } = await look(r);
+    if (!w) toast(`已經是最新版 ${verText()}`); else if (!ui.newVer) toast(`找到${newText(v)}，下載好會在最上面提示。`); // 等回答的時候可能已經下載好、出現提示了
+  } catch { toast('現在連不到網路，晚點再檢查。'); }
+  finally { upBusy = ''; redrawSet(); }
 }
+// 手動更新：有新版就等它下載好換過去；沒有新版就請 sw.js 整份重新下載，全部下載好才換掉，沒網路什麼都不動
+async function refresh() {
+  if (ui.newVer) return location.reload();
+  const r = await navigator.serviceWorker?.getRegistration(); if (!r?.active) return location.reload();
+  if (upBusy) return; upBusy = 'refresh'; redrawSet();
+  try {
+    let w; try { ({ w } = await look(r)); } catch { return toast('現在連不到網路，晚點再更新。'); }
+    if (w ? await ready(w) : await redownload(r.active)) { if (!w) ls.set('dm-fresh', '1'); return location.reload(); }
+    toast(w ? '新版還沒下載完，晚點再試一次。' : '網站檔案沒有下載完，晚點再試一次。現在的版本照樣能用。');
+  } finally { upBusy = ''; redrawSet(); }
+}
+const ready = w => new Promise(ok => { const f = () => { if (w.state === 'activated') ok(true); else if (w.state === 'redundant') ok(false); }; w.addEventListener('statechange', f); f(); setTimeout(() => ok(false), 60000); });
+const redownload = sw => new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data === true); setTimeout(() => ok(false), 60000); sw.postMessage('refresh', [c.port2]); });
 // 問新版的 sw.js 它是第幾版、什麼時候上架；1.5 秒沒回答就不寫
 const askVer = w => new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = e => ok(e.data); setTimeout(() => ok({}), 1500); w?.postMessage('version', [c.port2]); });
 document.addEventListener('click', e => {
@@ -902,7 +938,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   newDay();
   if (!gate) Store.ping().catch(e => { if (!e.lost) return; sheet.open || ui.cart.size || typing() ? lost() : location.reload(); });
-  if (Date.now() - looked > 36e5) { looked = Date.now(); navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); }
+  if (Date.now() - looked > 36e5) { looked = Date.now(); navigator.serviceWorker?.getRegistration().then(r => r && look(r)).catch(() => {}); }
 });
 
 /* ---------- 啟動 ---------- */
@@ -919,9 +955,11 @@ try {
 } catch (e) { console.error(e); view.innerHTML = `<div class="panel empty"><h2>開不了資料庫</h2><p>這個瀏覽器不讓網頁存資料，常見原因是無痕模式。請用一般視窗開啟。</p></div>`; }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const had = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('sw.js').catch(console.error);
-  navigator.serviceWorker.addEventListener('controllerchange', async () => { if (!had) return; ui.newVer = await askVer(navigator.serviceWorker.controller); softRender(); toast(`有${newText(ui.newVer)}`, ['重新整理', () => location.reload()]); });
+  navigator.serviceWorker.register('sw.js').then(r => { if (had) return look(r).catch(() => {}); ls.set('dm-check', JSON.stringify({ at: Date.now(), from: APP_VERSION, v: null })); }).catch(console.error); // 打開就檢查一次；第一次打開剛下載好，本來就是最新
+  navigator.serviceWorker.addEventListener('controllerchange', async () => { if (!had) return; ui.newVer = await askVer(navigator.serviceWorker.controller); softRender(); }); // 最上面出現「有新版，點這裡更新」，設定分頁亮點
 }
 // 換成新版後第一次打開，說一聲現在是哪一版；第一次用的人不用說
 const ver = ls.get('dm-ver');
 if (ver !== APP_VERSION) { ls.set('dm-ver', APP_VERSION); if (ver || ls.get('dm-mode')) toast(`已更新到 ${verText()}`); }
+else if (ls.get('dm-fresh')) toast(`已重新下載網站檔案，現在是 ${verText()}`);
+ls.del('dm-fresh');
