@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.13.0', APP_DATE = '2027-01-02', APP_TIME = '03:42'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.13.0', APP_DATE = '2027-01-02', APP_TIME = '03:46'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -543,7 +543,7 @@ async function saveItem(form) {
     if (!id) Object.assign(next, { id: M.uid(), code: M.nextCode(D.goods) });
   }
   await put({ items: [next] });
-  const was = id && !T && catOf(old), ol = was && was !== next.cat && M.orderOf(itemOrder(), was); // 換類別：從舊類別的順序拿掉，排到新類別最後
+  const was = id && !T ? catOf(old) : null, ol = was && was !== next.cat ? M.orderOf(itemOrder(), was) : null; // 換類別：從舊類別的順序拿掉，排到新類別最後
   if (ol?.includes(id)) await Store.setPref('order', M.setOrder(itemOrder(), was, ol.filter(x => x !== id)));
   if (id) itemSheet(next.id); else close();
   toast(id ? '已儲存' : `已新增「${next.name}」`);
