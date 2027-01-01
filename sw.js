@@ -1,7 +1,7 @@
 // 由 tools/build_sw.py 產生，不要手改
-const CACHE = 'dental-materials-app-3911219353a8';
+const CACHE = 'dental-materials-app-0b0a62863bc9';
 const VENDOR = 'dental-materials-vendor-4aa17d118ad8';
-const INFO = {"version": "1.12.0", "date": "2027-01-01", "time": "22:33"};
+const INFO = {"version": "1.13.0", "date": "2027-01-02", "time": "03:42"};
 const FILES = ["./", "index.html", "manifest.webmanifest", "css/app.css", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/icon.svg", "js/app.js", "js/arch.js", "js/cloud.js", "js/excel.js", "js/firebase-config.js", "js/model.js", "js/store.js", "js/theme.js"];
 const VFILES = ["vendor/exceljs.min.js", "vendor/firebase/app.js", "vendor/firebase/auth.js", "vendor/firebase/firestore.js"];
 self.addEventListener('install', e => e.waitUntil(Promise.all([

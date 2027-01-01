@@ -241,16 +241,18 @@ dl.info{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}dl.inf
 .catlist .ops{display:flex;align-items:center;gap:6px;margin-left:auto}
 .catlist .fx{min-width:58px;text-align:center}
 .catren{gap:16px;align-items:center;flex-wrap:nowrap}.catren .mini{flex:none;min-width:0;min-height:34px;padding:4px 10px;font-size:.82rem;font-weight:500}
-.catlist .drag{touch-action:none;cursor:grab;font-size:1.4rem;line-height:1;padding:8px 6px;color:var(--muted);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.catlist li.pressing{background:var(--main-soft)}.catlist li.pressing .drag{color:var(--main)}
-.catlist.sorting{position:relative;user-select:none;-webkit-user-select:none}.catlist.sorting .drag{cursor:grabbing}
-.catlist li.lifted{position:relative;z-index:3;scale:1.03;border-radius:10px;box-shadow:0 10px 24px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.12)}
-.catlist li.lifted.drop{scale:1;box-shadow:0 0 0 rgba(0,0,0,0)}
+.items.sortable li{background:var(--surface)}.items.sortable li:first-child{border-radius:12px 12px 0 0}.items.sortable li:last-child{border-radius:0 0 12px 12px}
+.catlist .drag,.items.sortable .drag{touch-action:none;cursor:grab;font-size:1.4rem;line-height:1;padding:8px 6px;color:var(--muted);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.catlist li.pressing,.items.sortable li.pressing{background:var(--main-soft)}.catlist li.pressing .drag,.items.sortable li.pressing .drag{color:var(--main)}
+.catlist.sorting,.items.sortable.sorting{position:relative;user-select:none;-webkit-user-select:none}.catlist.sorting .drag,.items.sortable.sorting .drag{cursor:grabbing}
+.catlist li.lifted,.items.sortable li.lifted{position:relative;z-index:3;scale:1.03;border-radius:10px;box-shadow:0 10px 24px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.12)}
+.catlist li.lifted.drop,.items.sortable li.lifted.drop{scale:1;box-shadow:0 0 0 rgba(0,0,0,0)}
+.items.sortable .drag{padding:8px 12px}.cat .sortbtn{margin-left:auto}.sorthint{margin:-4px 0 8px}
 .chips button.edit{color:var(--main);font-weight:600;border-style:dashed}
 .newcat{margin-top:8px}
 @media (prefers-reduced-motion:no-preference){
   dialog[open]{animation:up .18s ease-out}@keyframes up{from{transform:translateY(16px);opacity:.4}}
-  .catlist li.pressing{transition:background-color .5s linear}
-  .catlist.sorting li{transition:translate .2s ease}.catlist.sorting li.lifted{transition:scale .15s ease,box-shadow .15s ease}.catlist.sorting li.lifted.drop{transition:translate .2s ease,scale .2s ease,box-shadow .2s ease}
+  .catlist li.pressing,.items.sortable li.pressing{transition:background-color .5s linear}
+  .catlist.sorting li,.items.sortable.sorting li{transition:translate .2s ease}.catlist.sorting li.lifted,.items.sortable.sorting li.lifted{transition:scale .15s ease,box-shadow .15s ease}.catlist.sorting li.lifted.drop,.items.sortable.sorting li.lifted.drop{transition:translate .2s ease,scale .2s ease,box-shadow .2s ease}
 }
 .newbar{display:block;width:100%;margin:0 0 14px;padding:12px 16px;min-height:44px;border-radius:12px;background:var(--main);color:var(--on-main);font-weight:700;text-align:center} /* 有新版時每個分頁最上面的提示 */

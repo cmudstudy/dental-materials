@@ -119,11 +119,19 @@ export function catList(saved, items = []) {
   add(OTHER);
   return out;
 }
-// 依類別順序排品項，同類別照編號
-export function byCat(goods, list) {
-  const at = new Map(list.map((c, k) => [c, k]));
-  return goods.slice().sort((a, b) => (at.get(a.cat || OTHER) ?? 1e9) - (at.get(b.cat || OTHER) ?? 1e9) || String(a.code).localeCompare(String(b.code), 'en', { numeric: true }));
+// 依類別順序排品項；同類別照使用者拖的順序（order＝[{ c: 類別, ids: [品項 id…] }]，存在設定的 order），沒排過的、後來才加的照編號接在後面
+export function byCat(goods, list, order) {
+  const at = new Map(list.map((c, k) => [c, k])), pos = new Map();
+  for (const o of order || []) (o?.ids || []).forEach((id, k) => pos.set(o.c + '\n' + id, k));
+  const p = i => pos.get((i.cat || OTHER) + '\n' + i.id) ?? 1e9;
+  return goods.slice().sort((a, b) => (at.get(a.cat || OTHER) ?? 1e9) - (at.get(b.cat || OTHER) ?? 1e9) || p(a) - p(b) || String(a.code).localeCompare(String(b.code), 'en', { numeric: true }));
 }
+// 換掉某一類的順序（ids 空的就拿掉那一類），回傳新的整份 order
+export function setOrder(order, c, ids) {
+  const rest = (order || []).filter(o => o && o.c !== c);
+  return ids && ids.length ? [...rest, { c, ids: [...ids] }] : rest;
+}
+export const orderOf = (order, c) => (order || []).find(o => o && o.c === c)?.ids || null;
 
 export const normName = s => String(s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 

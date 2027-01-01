@@ -5,7 +5,7 @@ import { archSVG } from './arch.js';
 import { buildWorkbook, parseWorkbook, planImport } from './excel.js';
 
 const { state, put, setMeta, replaceAll, onChange } = Store;
-const APP_VERSION = '1.12.0', APP_DATE = '2027-01-01', APP_TIME = '22:33'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
+const APP_VERSION = '1.13.0', APP_DATE = '2027-01-02', APP_TIME = '03:42'; // 上架的日期和時間（台灣時間），跑 tools/build_sw.py 會自動填。時間分開放：1.8.0 的頁面問新版時只看得懂年-月-日
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => 'NT$' + M.round(n).toLocaleString('en-US');
@@ -31,6 +31,9 @@ const catOf = i => i.cat || M.OTHER;
 const allCats = () => M.catList(Store.pref('cats'), D.goods);
 const cats = () => { const used = new Set(D.goods.map(catOf)); return allCats().filter(c => used.has(c)); };
 const saveCats = l => Store.setPref('cats', l);
+// 類別裡品項的順序（v1.13.0）：拖過的類別才存，存在設定的 order，跟類別順序同一筆
+const itemOrder = () => Store.pref('order') || [];
+const sorted = l => M.byCat(l, allCats(), itemOrder());
 const catSelect = (name, v) => { const l = allCats(); if (!l.includes(v)) v = M.OTHER; return `<select name="${name}" data-cat aria-label="類別">${l.map(c => `<option value="${esc(c)}"${c === v ? ' selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">＋新增類別…</option></select><input name="${name}-new" class="newcat" placeholder="新類別的名稱" maxlength="20" autocomplete="off" aria-label="新類別的名稱" hidden>`; };
 // 類別名稱檢查：空白、膠牙、跟別的類別撞名
 function catErr(v, self) {
@@ -68,7 +71,7 @@ const TABS = [
   ['stats', '統計', '<path d="M5 20v-7M12 20V5M19 20v-11"/>'],
   ['settings', '設定', '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>'],
 ];
-const ui = { q: '', cat: '', st: '', mode: 'view', last: 'in', cart: new Map(), cf: {}, logType: '', logQ: '', logLimit: 80, period: '6', sel: null, maker: 'O', newVer: false };
+const ui = { sortCat: null, q: '', cat: '', st: '', mode: 'view', last: 'in', cart: new Map(), cf: {}, logType: '', logQ: '', logLimit: 80, period: '6', sel: null, maker: 'O', newVer: false };
 const tab = () => { const h = location.hash.slice(1); return TABS.some(t => t[0] === h) ? h : 'stock'; };
 let lastTab, stale = false;
 function render() {
@@ -80,6 +83,7 @@ function render() {
   $('#tabs').innerHTML = TABS.map(([k, n, p]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>${n}${k !== 'settings' ? '' : acct && Cloud.status().err ? '<i class="dot bad" aria-label="同步有問題"></i>' : ui.newVer ? '<i class="dot new" aria-label="有新版本"></i>' : ''}</a>`).join('');
   view.innerHTML = (ui.newVer ? '<button class="newbar" data-act="reload">有新版，點這裡更新</button>' : '') + { stock: vStock, teeth: vTeeth, log: vLog, stats: vStats, settings: vSettings }[t]();
   $('#fab').hidden = t === 'teeth' || t === 'settings';
+  if (t !== 'stock') ui.sortCat = null;
   if (lastTab !== t) { scrollTo(0, 0); lastTab = t; }
   if (ui.toCats && t === 'settings') { ui.toCats = false; $('#cats').scrollIntoView(); }
   if ($('#cart')) syncCart();
@@ -106,12 +110,12 @@ function gauge(i, s) {
   return `<div class="gauge ${s}" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, n / max * 100))}%"></i>${safe ? `<u style="left:${safe / max * 100}%"></u>` : ''}</div>`;
 }
 const subOf = i => [i.brand, i.spec].filter(Boolean).map(esc).join('，');
-function itemRow(i) {
+function itemRow(i, sorting) {
   const s = D.status(i), { stock, coming } = D.stock(i.id), sub = subOf(i);
-  return `<li><button class="name" data-act="item" data-id="${esc(i.id)}">${esc(i.name)}${sub ? `<span class="sub">${sub}</span>` : ''}</button>
+  return `<li data-id="${esc(i.id)}"><button class="name" data-act="item" data-id="${esc(i.id)}">${esc(i.name)}${sub ? `<span class="sub">${sub}</span>` : ''}</button>
 <div class="qty ${s}"><b>${nf(stock)}</b></div>
 <div class="meter">${badge(s)}${gauge(i, s)}${coming ? `<span class="small muted">還有 ${nf(coming)} 未到貨</span>` : ''}</div>
-<div class="acts"><button class="btn sm" data-act="use1" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 消耗 1">用 1</button><button class="btn sm" data-act="record" data-type="in" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 新增">新增</button></div></li>`;
+<div class="acts">${sorting ? `<span class="drag" role="button" tabindex="0" aria-label="調整「${esc(i.name)}」的順序，按上下鍵移動" title="拖拉排序，或按上下鍵">≡</span>` : `<button class="btn sm" data-act="use1" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 消耗 1">用 1</button><button class="btn sm" data-act="record" data-type="in" data-id="${esc(i.id)}" aria-label="${esc(i.name)} 新增">新增</button>`}</div></li>`;
 }
 function vStock() {
   if (acct && !D.goods.length && !D.teeth.length && !Cloud.status().ready && Cloud.status().online) return '<div class="top"><h1>庫存</h1></div><p class="muted">正在從雲端讀取…</p>';
@@ -136,7 +140,10 @@ function stockList() {
   const l = D.goods.filter(i => (!ui.cat || catOf(i) === ui.cat) && (!ui.st || (ui.st === 'need' ? D.needs(i) : D.status(i) === ui.st)) && hit(i, ui.q));
   if (!l.length) return `<p class="muted" style="padding:22px 2px">${D.goods.length ? '沒有符合的品項。<button class="link" data-act="clear-f">清除篩選</button>' : '還沒有品項。'}</p>`;
   const only = ui.st ? `<p class="only"><span>只看${ui.st === 'need' ? '要補的' : `「${M.STATUS_LABEL[ui.st]}」`}，${l.length} 項</span><button class="link" data-act="st" data-v="${ui.st}">看全部</button></p>` : '';
-  return only + cats().filter(c => l.some(i => catOf(i) === c)).map(c => { const x = l.filter(i => catOf(i) === c); return `<div class="cat"><h3 style="font-size:1rem">${esc(c)}</h3><span class="small muted">${x.length} 項</span></div><ul class="panel items">${x.map(itemRow).join('')}</ul>`; }).join('');
+  // 「排列」：有篩狀態或搜尋時只看得到一部分，不給排；排列中那類每列換成 ≡，一次只排一類
+  const part = !!(ui.st || ui.q.trim()); if (part || !l.some(i => catOf(i) === ui.sortCat)) ui.sortCat = null;
+  return only + cats().filter(c => l.some(i => catOf(i) === c)).map(c => { const x = sorted(l.filter(i => catOf(i) === c)), on = ui.sortCat === c;
+    return `<div class="cat"><h3 style="font-size:1rem">${esc(c)}</h3><span class="small muted">${x.length} 項</span>${!part && x.length > 1 ? `<button class="link sortbtn${on ? ' on' : ''}" data-act="sort-cat" data-c="${esc(c)}" aria-pressed="${on}">${on ? '完成' : '排列'}</button>` : ''}</div>${on ? '<p class="small muted sorthint">按住右邊的 ≡ 一下再拖，調整這一類的順序，好了按「完成」。</p>' : ''}<ul class="panel items${on ? ' sortable' : ''}" data-c="${esc(c)}">${x.map(i => itemRow(i, on)).join('')}</ul>`; }).join('');
 }
 function backupHint() {
   const last = state.meta.lastExport, first = Math.min(...D.txs.map(t => t.createdAt || Date.now()), Date.now());
@@ -254,17 +261,25 @@ function vVersion() {
 function vCats() {
   const l = allCats(), n = c => D.goods.filter(i => catOf(i) === c).length;
   return `<section class="panel pad" id="cats"><h2>類別</h2><p class="muted small" style="margin:4px 0 12px">按住右邊的 ≡ 一下再拖，調整順序（電腦也可以按 Tab 移到 ≡，再按上下鍵），庫存分頁、選單和 Excel 都照這個順序。按「更改」可以改名或刪除，改名時底下的品項會一起改。</p>
-<ul class="catlist" id="catlist">${l.map(c => `<li data-c="${esc(c)}"><span class="cn"><b>${esc(c)}</b><span class="small muted">${n(c)} 項</span></span><span class="ops">
+<ul class="catlist sortable" id="catlist">${l.map(c => `<li data-c="${esc(c)}"><span class="cn"><b>${esc(c)}</b><span class="small muted">${n(c)} 項</span></span><span class="ops">
 ${c === M.OTHER ? '<span class="small muted fx">固定</span>' : `<button class="btn sm" data-act="cat-ren" data-c="${esc(c)}">更改</button>`}<span class="drag" role="button" tabindex="0" aria-label="調整「${esc(c)}」的順序，按上下鍵移動" title="拖拉排序，或按上下鍵">≡</span></span></li>`).join('')}</ul>
 <form id="cat-add" style="margin-top:12px"><div class="row"><input name="name" class="grow" placeholder="新類別的名稱" maxlength="20" autocomplete="off" aria-label="新類別的名稱"><button class="btn">新增</button></div><p class="err" hidden></p></form></section>`;
 }
 // 改名、刪除都可以復原：記下原本的清單和品項。刪除鈕在「類別更改」視窗裡，比「更改」小，防誤觸（v1.10.3）
-const catUndo = (l, items) => () => run(async () => { await saveCats(l); if (items.length) await put({ items }); });
+const catUndo = (l, items, order) => () => run(async () => { await Store.setPrefs({ cats: l, order }); if (items.length) await put({ items }); });
+// 改名：排好的順序跟著新名稱；刪除搬到別類：接在那一類後面
 async function moveCat(from, to, list) {
-  const old = allCats(), items = D.goods.filter(i => catOf(i) === from);
+  const old = allCats(), items = D.goods.filter(i => catOf(i) === from), order = Store.pref('order'), mine = M.orderOf(order, from);
+  const next = mine ? M.setOrder(M.setOrder(order, from, null), to, [...(M.orderOf(order, to) || M.byCat(D.goods.filter(i => catOf(i) === to), [to], order).map(i => i.id)), ...mine]) : order;
   if (items.length) await put({ items: items.map(i => ({ ...i, cat: to })) });
-  await saveCats(list); if (ui.cat === from) ui.cat = list.includes(to) ? to : '';
-  return catUndo(old, items);
+  await Store.setPrefs({ cats: list, order: next }); if (ui.cat === from) ui.cat = list.includes(to) ? to : '';
+  return catUndo(old, items, order);
+}
+// 存一類品項的順序：跟現在一樣就不寫
+function saveItems(c, ids, after) {
+  const cur = sorted(D.goods.filter(i => catOf(i) === c)).map(i => i.id);
+  if (ids.join('\n') === cur.join('\n')) return;
+  run(async () => { await Store.setPref('order', M.setOrder(itemOrder(), c, ids)); if (after) after(); else toast(`已調整「${c}」的順序`); });
 }
 // 拖 ≡ 排序：那列浮起來跟著手指走，其他列滑開讓位，放開時滑回空位再真的換順序。拖的時候不動 DOM，只用 translate，手機也順
 // 拖到畫面上下邊緣會自動捲動（手指停著也一直捲，捲到清單頭或尾為止），越靠邊越快；手機下面的分頁列和「記一筆」先扣掉
@@ -301,7 +316,7 @@ function lift(h, id, y, cy) {
   drag.raf = requestAnimationFrame(autoScroll); if (cy !== y) dragMove(drag);
 }
 document.addEventListener('pointerdown', e => {
-  const h = e.target.closest?.('#catlist .drag'); if (!h || drag || press) return;
+  const h = e.target.closest?.('.sortable .drag'); if (!h || drag || press) return;
   e.preventDefault(); try { h.setPointerCapture(e.pointerId); } catch {}
   if (e.pointerType === 'mouse') return lift(h, e.pointerId, e.clientY, e.clientY);
   const li = h.closest('li'); li.classList.add('pressing');
@@ -314,7 +329,7 @@ document.addEventListener('pointermove', e => {
 });
 document.addEventListener('pointerup', e => { if (press && e.pointerId === press.id) unpress(); });
 document.addEventListener('pointercancel', e => { if (press && e.pointerId === press.id) unpress(); });
-document.addEventListener('contextmenu', e => { if (e.target.closest?.('#catlist .drag')) e.preventDefault(); }); // 長按 ≡ 不跳複製、選字的選單
+document.addEventListener('contextmenu', e => { if (e.target.closest?.('.sortable .drag')) e.preventDefault(); }); // 長按 ≡ 不跳複製、選字的選單
 document.addEventListener('pointermove', e => {
   if (!drag || drag.done || e.pointerId !== drag.id || !drag.li.isConnected) return;
   drag.cy = e.clientY; dragMove(drag);
@@ -328,6 +343,7 @@ const dragEnd = e => {
     if (drag !== d) return; drag = null; const { li, ul } = d; ul.classList.remove('sorting'); li.classList.remove('lifted', 'drop'); [li, ...d.others].forEach(r => r.style.translate = '');
     if (li.isConnected && d.to !== d.from) ul.insertBefore(li, d.others[d.to] || null);
     if (stale) setTimeout(softRender); if (!li.isConnected) return;
+    if (ul.id !== 'catlist') return saveItems(ul.dataset.c, [...ul.children].map(x => x.dataset.id));
     const l = [...ul.children].map(x => x.dataset.c);
     if (l.join('\n') !== allCats().join('\n')) run(async () => { await saveCats(l); toast('已調整類別順序'); });
   };
@@ -338,11 +354,12 @@ const dragEnd = e => {
 document.addEventListener('pointerup', dragEnd); document.addEventListener('pointercancel', dragEnd);
 // 鍵盤排序：Tab 移到 ≡，按上下鍵移一格（Home、End 移到最前、最後），存好後游標留在同一個類別的 ≡ 上
 document.addEventListener('keydown', e => {
-  const h = e.target.closest?.('#catlist .drag'); if (!h || drag || busy || e.altKey || e.ctrlKey || e.metaKey) return;
-  const l = [...h.closest('ul').children].map(x => x.dataset.c), c = h.closest('li').dataset.c, i = l.indexOf(c);
+  const h = e.target.closest?.('.sortable .drag'); if (!h || drag || busy || e.altKey || e.ctrlKey || e.metaKey) return;
+  const ul = h.closest('ul'), cat = ul.id === 'catlist', key = cat ? 'c' : 'id', l = [...ul.children].map(x => x.dataset[key]), c = h.closest('li').dataset[key], i = l.indexOf(c);
   const j = { ArrowUp: i - 1, ArrowDown: i + 1, Home: 0, End: l.length - 1 }[e.key]; if (j == null) return;
   e.preventDefault(); if (j < 0 || j >= l.length || j === i) return;
   l.splice(i, 1); l.splice(j, 0, c);
+  if (!cat) return saveItems(ul.dataset.c, l, () => { $(`#list li[data-id="${CSS.escape(c)}"] .drag`)?.focus(); toast(`「${D.byId.get(c)?.name}」移到第 ${j + 1} 個`); });
   run(async () => { await saveCats(l); $(`#catlist li[data-c="${CSS.escape(c)}"] .drag`)?.focus(); toast(`「${c}」移到第 ${j + 1} 個`); });
 });
 
@@ -526,6 +543,8 @@ async function saveItem(form) {
     if (!id) Object.assign(next, { id: M.uid(), code: M.nextCode(D.goods) });
   }
   await put({ items: [next] });
+  const was = id && !T && catOf(old), ol = was && was !== next.cat && M.orderOf(itemOrder(), was); // 換類別：從舊類別的順序拿掉，排到新類別最後
+  if (ol?.includes(id)) await Store.setPref('order', M.setOrder(itemOrder(), was, ol.filter(x => x !== id)));
   if (id) itemSheet(next.id); else close();
   toast(id ? '已儲存' : `已新增「${next.name}」`);
 }
@@ -751,22 +770,25 @@ async function readFile(file) {
     imp = { name: file.name, parsed: parseWorkbook(wb), mode: 'merge', back: true }; drawImport();
   } catch (e) { console.error(e); show('匯入 Excel', `<p class="err">讀不到這個檔案。要是 .xlsx 格式；Google 試算表請先用「檔案 → 下載 → Microsoft Excel」存成 .xlsx。</p><button class="btn main" data-act="import">換一個檔案</button>`); }
 }
+// Excel「排序」欄讀回來的順序：檔案裡有寫的排前面，原本排過、檔案沒寫到的照原本先後接在後面
+const importOrder = p => (p.order || []).map(({ c, ids }) => ({ c, ids: [...ids, ...(M.orderOf(itemOrder(), c) || []).filter(x => !ids.includes(x))] })).filter(({ c, ids }) => ids.join('\n') !== (M.orderOf(itemOrder(), c) || []).join('\n'));
 function drawImport() {
-  const p = imp.plan = planImport(state, imp.parsed, imp.mode, imp.back), nothing = !p.items.length && !p.txs.length && !p.removed && !(p.goneItems?.length), has = D.items.length || D.txs.length, dl = (k, v) => `<dt>${k}</dt><dd><b>${v}</b></dd>`;
+  const p = imp.plan = planImport(state, imp.parsed, imp.mode, imp.back), ord = importOrder(p), nothing = !p.items.length && !p.txs.length && !p.removed && !(p.goneItems?.length) && !ord.length, has = D.items.length || D.txs.length, dl = (k, v) => `<dt>${k}</dt><dd><b>${v}</b></dd>`;
   show('匯入 Excel', `<p class="muted">${esc(imp.name)}</p>
 ${has && imp.parsed.sheets.length ? `<div class="seg"><label><input type="radio" name="imode" value="merge"${imp.mode === 'merge' ? ' checked' : ''}>合併進來</label><label><input type="radio" name="imode" value="replace"${imp.mode === 'replace' ? ' checked' : ''}>整份取代</label></div><p class="small muted" style="margin-top:-8px">${imp.mode === 'merge' ? '新的加進來，改過的更新，匯入過的不會重複。你在 Excel 刪掉的列，這裡不會跟著刪。' : '以檔案內容為準，檔案裡沒有的品項和紀錄都會移除。'}</p>` : ''}
-${imp.parsed.sheets.length ? `<dl class="info">${dl('新品項', p.newItems)}${p.updItems ? dl('更新品項', p.updItems) : ''}${dl('新紀錄', p.newTxs)}${p.updTxs ? dl('更新紀錄', p.updTxs) : ''}${p.dup ? dl('已經有、不重複匯入', p.dup) : ''}${p.removedItems ? dl('移除品項', p.removedItems) : ''}${p.removed ? dl('移除紀錄', p.removed) : ''}</dl>` : ''}
+${imp.parsed.sheets.length ? `<dl class="info">${dl('新品項', p.newItems)}${p.updItems ? dl('更新品項', p.updItems) : ''}${dl('新紀錄', p.newTxs)}${p.updTxs ? dl('更新紀錄', p.updTxs) : ''}${p.dup ? dl('已經有、不重複匯入', p.dup) : ''}${p.removedItems ? dl('移除品項', p.removedItems) : ''}${p.removed ? dl('移除紀錄', p.removed) : ''}${ord.length ? dl('照「排序」欄排', ord.length + ' 類') : ''}</dl>` : ''}
 ${p.gone ? `<label class="ck"><input type="checkbox" name="iback"${imp.back ? ' checked' : ''}><span>以前刪掉的 ${p.gone} 筆也加回來</span></label>` : ''}
 ${p.created.length ? `<p class="after">主檔裡沒有、會自動補建：${p.created.map(esc).join('、')}</p>` : ''}
 ${p.warnings.length ? `<div><h3 class="lab">要注意 ${p.warnings.length} 處</h3><ul class="warnlist">${p.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
 <div class="foot"><div class="row"><button class="btn main grow" data-act="import-go" ${nothing ? 'disabled' : ''}>${nothing ? '沒有要匯入的內容' : imp.mode === 'replace' ? '整份取代' : '匯入'}</button><button class="btn" data-act="import">換一個檔案</button></div></div>`);
 }
 async function goImport() {
-  const p = imp.plan; await setMeta('snapshot', { at: Date.now(), items: state.items, txs: state.txs });
+  const p = imp.plan, ord = importOrder(p); await setMeta('snapshot', { at: Date.now(), items: state.items, txs: state.txs, order: Store.pref('order') });
   await put({ items: [...p.items, ...(p.goneItems || [])], txs: [...p.txs, ...(p.goneTxs || [])] });
+  if (ord.length) await Store.setPref('order', ord.reduce((o, { c, ids }) => M.setOrder(o, c, ids), itemOrder()));
   close(); toast(`匯入完成：品項 ${p.newItems + p.updItems}、紀錄 ${p.newTxs + p.updTxs}`, ['復原', undoImport]);
 }
-async function undoImport() { const s = state.meta.snapshot; close(); if (!s) return; await setMeta('snapshot', undefined); await replaceAll(s); toast('已回到匯入前'); }
+async function undoImport() { const s = state.meta.snapshot; close(); if (!s) return; await setMeta('snapshot', undefined); await replaceAll(s); if ('order' in s) await Store.setPref('order', s.order); toast('已回到匯入前'); }
 
 /* ---------- 事件 ---------- */
 const acts = {
@@ -793,6 +815,7 @@ const acts = {
   },
   'del-item': d => { const i = D.byId.get(d.id), n = D.txs.filter(t => t.itemId === d.id).length; show('刪除品項', `<p>要刪除「${esc(i.name)}」${n ? `和它的 ${n} 筆紀錄` : ''}嗎？${n ? '統計裡的花費和用量也會少掉這些。' : ''}</p><div class="row"><button class="btn danger grow" data-act="del-item-go" data-id="${esc(d.id)}">刪除</button><button class="btn grow" data-act="item" data-id="${esc(d.id)}">不刪</button></div>`); },
   async 'del-item-go'(d) { const i = D.byId.get(d.id), l = D.txs.filter(t => t.itemId === d.id); await put({ items: [{ ...i, deleted: true }], txs: l.map(t => ({ ...t, deleted: true })) }); close(); toast(`已刪除「${i.name}」`, ['復原', () => put({ items: [i], txs: l })]); },
+  'sort-cat': d => { ui.sortCat = ui.sortCat === d.c ? null : d.c; render(); $(`#list [data-act=sort-cat][data-c="${CSS.escape(d.c)}"]`)?.focus(); },
   st: d => { ui.st = ui.st === d.v ? '' : d.v; render(); }, cat: d => { ui.cat = d.v; render(); }, 'clear-f': () => { ui.st = ui.cat = ui.q = ''; render(); },
   'need-all': () => { ui.st = 'need'; ui.cat = ui.q = ''; render(); $('#all').scrollIntoView(); },
   coming: () => {
@@ -862,7 +885,7 @@ const acts = {
   import: doImport, 'import-go': goImport, 'undo-import': undoImport,
   theme: d => { try { d.v ? localStorage.setItem('dm-theme', d.v) : localStorage.removeItem('dm-theme'); } catch {} window.applyTheme ? window.applyTheme(d.v) : (d.v ? document.documentElement.dataset.theme = d.v : delete document.documentElement.dataset.theme); render(); },
   wipe: () => show('清除全部資料', `<p>會刪掉${acct ? '帳號裡的所有品項、膠牙和紀錄，其他登入的裝置也會一起清掉' : '這台裝置上的所有品項、膠牙和紀錄'}，刪了就救不回來。建議先匯出一份 Excel。</p><div class="row"><button class="btn grow" data-act="export">先匯出 Excel</button><button class="btn danger grow" data-act="wipe-go">全部刪除</button></div>`),
-  async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPref('toothSafe', null); await Store.setPref('toothSafeT', null); await Store.setPref('cats', null); } else await Store.empty(Store.GUEST); clearCart(); close(); render(); toast('已清除全部資料'); },
+  async 'wipe-go'() { await setMeta('snapshot', undefined); if (acct) { await replaceAll({ items: [], txs: [] }); await Store.setPrefs({ toothSafe: null, toothSafeT: null, cats: null, order: null }); } else await Store.empty(Store.GUEST); clearCart(); close(); render(); toast('已清除全部資料'); },
   reload: () => location.reload(), update: () => { checkUpdate(); }, refresh: () => { refresh(); },
   'sign-in': () => { Cloud.signIn().then(m => { if (m) setGate('out', { msg: m }); }).catch(e => { console.error(e); setGate('out', { msg: '登入沒有成功，請再試一次。' }); }); },
   guest: () => { ls.set('dm-mode', 'guest'); location.reload(); }, 'to-login': () => { ls.del('dm-mode'); location.reload(); },
@@ -871,7 +894,7 @@ const acts = {
   async 'sign-out-go'() { const had = Store.isAccount(); userTurn = Infinity; acct = null; ls.del('dm-mode'); ls.del('dm-user'); await Cloud.signOut(); if (had) await Store.destroy(); location.reload(); },
   'move-ask': () => show('搬進帳號', `<p>這台裝置上有沒登入時記的 ${guestInfo.items} 個品項、${guestInfo.txs} 筆紀錄，要搬進 ${esc(acct.email)} 嗎？</p><p class="muted small">帳號裡有同名的品項會合成一項，期初庫存以帳號裡的為準。</p><div class="row"><button class="btn main grow" data-act="move-go">搬進帳號</button><button class="btn grow" data-act="move-no">先不要</button></div>`),
   'move-no': () => { ls.set('dm-moved:' + acct.uid, guestInfo.sig); close(); },
-  async 'move-go'() { const r = M.mergeGuest(state, guestInfo.data); for (const k of ['toothSafe', 'toothSafeT', 'cats']) if (Store.pref(k) == null) { const v = guestInfo.data.prefs.find(p => p.id === 'main')?.[k] ?? guestInfo.data.meta.find(x => x.k === k)?.v; if (v != null) await Store.setPref(k, v); } await put(r); ls.set('dm-moved:' + acct.uid, guestInfo.sig); show('搬好了', `<p>搬進 ${r.items.length} 個新品項、${r.txs.length} 筆紀錄。要清掉沒登入時存在這台裝置的那份嗎？帳號裡的不受影響。</p><div class="row"><button class="btn main grow" data-act="move-clear">清掉舊的那份</button><button class="btn grow" data-act="close">先留著</button></div>`); },
+  async 'move-go'() { const r = M.mergeGuest(state, guestInfo.data); for (const k of ['toothSafe', 'toothSafeT', 'cats', 'order']) if (Store.pref(k) == null) { const v = guestInfo.data.prefs.find(p => p.id === 'main')?.[k] ?? guestInfo.data.meta.find(x => x.k === k)?.v; if (v != null) await Store.setPref(k, v); } await put(r); ls.set('dm-moved:' + acct.uid, guestInfo.sig); show('搬好了', `<p>搬進 ${r.items.length} 個新品項、${r.txs.length} 筆紀錄。要清掉沒登入時存在這台裝置的那份嗎？帳號裡的不受影響。</p><div class="row"><button class="btn main grow" data-act="move-clear">清掉舊的那份</button><button class="btn grow" data-act="close">先留著</button></div>`); },
   async 'move-clear'() { await Store.empty(Store.GUEST); await peekGuest(); close(); render(); toast('已清掉舊的那份'); },
   async install() { const p = ui.install; ui.install = null; p.prompt(); await p.userChoice; render(); },
 };

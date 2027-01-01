@@ -108,9 +108,12 @@ export async function setMeta(k, v) {
   if (v === undefined) delete state.meta[k]; else state.meta[k] = v;
 }
 export const pref = k => state.prefs.find(p => p.id === 'main' && !p.deleted)?.[k] ?? state.meta[k] ?? null;
-export async function setPref(k, v) {
-  await setMeta(k, undefined);
-  await put({ prefs: [{ ...(state.prefs.find(p => p.id === 'main') || { id: 'main' }), [k]: v ?? null }] });
+export const setPref = (k, v) => setPrefs({ [k]: v });
+// 一次改好幾個設定，只寫一筆
+export async function setPrefs(o) {
+  for (const k in o) await setMeta(k, undefined);
+  const v = Object.fromEntries(Object.entries(o).map(([k, x]) => [k, x ?? null]));
+  await put({ prefs: [{ ...(state.prefs.find(p => p.id === 'main') || { id: 'main' }), ...v }] });
 }
 // 換成另一份內容（清除全部、復原匯入）：多的標記刪除、不一樣的寫回，其他裝置才會跟著變
 export async function replaceAll(target) {

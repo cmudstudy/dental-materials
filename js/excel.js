@@ -13,8 +13,10 @@ export function buildWorkbook(ExcelJS, st) {
   wb.calcProperties.fullCalcOnLoad = true;
   const items = live(st.items), txs = live(st.txs).slice().sort(sortTx).reverse();
   const sm = stockMap(items, txs), byId = new Map(items.map(i => [i.id, i]));
-  // 品項表照使用者排的類別順序，同類別照編號
-  const goods = byCat(items.filter(i => !isTooth(i)), catList(live(st.prefs || []).find(p => p.id === 'main')?.cats, items));
+  // 品項表照使用者排的類別順序，同類別照拖的順序（沒排過的照編號）；拖過的類別在「排序」欄寫第幾個，匯入時讀回來
+  const main = live(st.prefs || []).find(p => p.id === 'main'), order = main?.order || [];
+  const goods = byCat(items.filter(i => !isTooth(i)), catList(main?.cats, items), order);
+  const rank = new Map(); for (const o of order) if (o?.c) goods.filter(i => (i.cat || '其他') === o.c && o.ids?.includes(i.id)).forEach((i, k) => rank.set(i.id, k + 1));
   const teeth = ['O', 'T'].flatMap(m => TEETH.map(n => byId.get(toothId(n, m)) || makeTooth(n, m)));
   const pick = (type, tooth) => txs.filter(t => (!type || t.type === type) && byId.has(t.itemId) && isTooth(byId.get(t.itemId)) === tooth);
   const d = s => { const [y, m, dd] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd)); };
@@ -50,13 +52,13 @@ export function buildWorkbook(ExcelJS, st) {
   ] });
 
   // 目前庫存用「品名」對，不用編號：原表就是因為漏填編號才沒算進去
-  const w1 = sheet(S.items, [['編號', 9], ['類別', 11], ['品名', 28], ['品牌', 14], ['規格', 20], ['期初庫存', 10], ['目前庫存', 10], ['安全庫存警戒線', 15], ['庫存狀態', 11], ['備註 / 保養禁忌', 40]],
+  const w1 = sheet(S.items, [['編號', 9], ['類別', 11], ['品名', 28], ['品牌', 14], ['規格', 20], ['期初庫存', 10], ['目前庫存', 10], ['安全庫存警戒線', 15], ['庫存狀態', 11], ['備註 / 保養禁忌', 40], ['排序', 7]],
     goods.map((i, k) => {
       const r = k + 2, s = sm.get(i.id).stock;
       const crit = /[~*?]|^[<>=]/.test(i.name) ? `"="&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(C${r},"~","~~"),"*","~*"),"?","~?")` : `C${r}`;
       return [i.code, i.cat, i.name, i.brand || null, i.spec || null, Number(i.opening) || 0,
         f(`F${r}+SUMIFS(${col(S.buy, 'D')},${col(S.buy, 'C')},${crit},${col(S.buy, 'K')},"已到貨")-SUMIFS(${col(S.use, 'D')},${col(S.use, 'C')},${crit})+SUMIFS(${col(S.adj, 'D')},${col(S.adj, 'C')},${crit})`, s),
-        num(i.safe), f(statusF(`G${r}`, `H${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, i.id];
+        num(i.safe), f(statusF(`G${r}`, `H${r}`), STATUS_LABEL[statusOf(i, s)]), i.note || null, rank.get(i.id) ?? null, i.id];
     }));
   colorStatus(w1, 'I2:I1000');
 
@@ -123,7 +125,7 @@ const has = (...a) => h => a.some(x => h.startsWith(norm(x)));
 const is = (...a) => h => a.some(x => h === norm(x));
 // 舊表的「單位」「存放位置」欄只認得、不存，免得被併進備註
 const COLS = {
-  items: { id: is(ID), code: is('編號'), cat: is('類別'), name: is('品名'), brand: is('品牌'), spec: has('規格'), unit: is('單位'), opening: is('期初庫存'), safe: has('安全庫存', '警戒線'), loc: is('存放位置'), note: has('備註') },
+  items: { id: is(ID), code: is('編號'), cat: is('類別'), name: is('品名'), brand: is('品牌'), spec: has('規格'), unit: is('單位'), opening: is('期初庫存'), safe: has('安全庫存', '警戒線'), loc: is('存放位置'), note: has('備註'), sort: is('排序') },
   tx: { id: is(ID), date: is('日期', '購買日期'), code: is('編號'), name: is('品名'), tooth: is('牙位'), kind: is('類型'), qty: has('購買數量', '消耗數量', '領用消耗數量', '調整數量', '數量'), price: has('單價'), fee: h => /雜費/.test(h), total: has('總金額'), vendor: has('購買通路'), contact: has('窗口', '業務'), paid: is('付款狀態'), arrived: is('到貨狀態'), use: has('使用用途', '用途'), note: has('操作項目說明', '發票', '說明', '備註'), sale: has('賣出金額'), arrivedOn: is('到貨日期'), count: has('盤點後數量'), batch: is(BATCH) },
   tooth: { id: is(ID), tooth: is('牙位'), label: is('名稱'), opening: is('期初庫存'), safe: has('安全庫存', '警戒線'), note: has('備註') },
 };
@@ -176,7 +178,7 @@ export function parseWorkbook(wb) {
         const name = text(r.name); if (!name) { if (text(r.code) || text(r.cat)) warn(r, '沒有品名，略過'); continue; }
         const safe = toNum(r.safe);
         if (text(r.opening) && toNum(r.opening) === null) warn(r, `期初庫存「${text(r.opening)}」不是數字，當作 0`);
-        out.items.push({ id: cleanId(r.id), code: text(r.code), cat: text(r.cat) || '其他', name, brand: text(r.brand), spec: text(r.spec), opening: toNum(r.opening) ?? 0, safe, note: withExtra(r.note, r._extra) });
+        out.items.push({ id: cleanId(r.id), code: text(r.code), cat: text(r.cat) || '其他', name, brand: text(r.brand), spec: text(r.spec), opening: toNum(r.opening) ?? 0, safe, note: withExtra(r.note, r._extra), _sort: toNum(r.sort) });
       }
     } else if (type === 'tooth') {
       const rows = rowsOf(ws, COLS.tooth, ['tooth']); if (!rows) { out.warnings.push(`「${n}」找不到「牙位」欄，整張略過`); continue; }
@@ -246,8 +248,9 @@ export function planImport(st, parsed, mode = 'merge', back = true) {
   const byName = n => goods().find(i => normName(i.name) === normName(n));
   const fileCode = new Map(), touched = new Set(), isNew = new Set();
 
+  const ranked = []; // [品項 id, 排序欄的數字]
   for (const r of parsed.items) {
-    const { id, ...f } = r;
+    const { id, _sort, ...f } = r;
     let hit = id && pool.get(id), fill = false;
     if (hit && normName(hit.name) !== normName(f.name) && byName(f.name)) { plan.warnings.push(`「${f.name}」和另一個品項同名，已併成同一項`); hit = byName(f.name); fill = true; }
     if (!hit) { hit = byName(f.name); fill = !!hit; }
@@ -257,11 +260,13 @@ export function planImport(st, parsed, mode = 'merge', back = true) {
       else { Object.assign(next, f); if (!f.code) next.code = hit.code; }
       if (!same(hit, next, IK)) { pool.set(hit.id, next); touched.add(hit.id); }
       if (f.code) fileCode.set(f.code, hit.id);
+      if (_sort != null) ranked.push([hit.id, _sort]);
     } else {
       const nid = id || uid();
       const code = f.code && !goods().some(i => i.code === f.code) ? f.code : nextCode(goods());
       pool.set(nid, { id: nid, ...f, code }); touched.add(nid); isNew.add(nid);
       if (f.code) fileCode.set(f.code, nid);
+      if (_sort != null) ranked.push([nid, _sort]);
     }
   }
   for (const r of parsed.teeth) {
@@ -299,6 +304,10 @@ export function planImport(st, parsed, mode = 'merge', back = true) {
     } else { plan.txs.push(old ? { createdAt: old.createdAt, ...t } : t); plan.newTxs++; }
   }
   for (const id of touched) { const i = pool.get(id); if (isTooth(i) && isNew.has(id) && !replace) plan.items.push(i); else plan.items.push(oldItems.has(id) ? { createdAt: oldItems.get(id).createdAt, ...i } : i); }
+  // 「排序」欄：有填的類別照數字排（一樣的照檔案裡的先後），沒填的品項接在後面；沒有這欄的檔（原本的試算表）不動順序
+  const ord = new Map();
+  ranked.forEach(([id, k], at) => { const i = pool.get(id); if (!i || isTooth(i)) return; const c = i.cat || '其他'; if (!ord.has(c)) ord.set(c, []); if (!ord.get(c).some(x => x[0] === id)) ord.get(c).push([id, k, at]); });
+  plan.order = [...ord].map(([c, l]) => ({ c, ids: l.sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]) }));
   plan.newItems = [...isNew].filter(id => !isTooth(pool.get(id))).length;
   plan.updItems = [...touched].filter(id => !isNew.has(id)).length;
   if (replace) {
