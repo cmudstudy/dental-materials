@@ -68,7 +68,7 @@ with sync_playwright() as p:
     act = lambda a, x="": g.click(f"[data-act='{a}']{x}")
     shut = lambda: (act("close"), g.wait_for_timeout(100), g.evaluate("document.querySelector('#ask').open") and act("ask-close"))  # 改過的表單會跳「還沒儲存」小框，這時按「不存，關閉」
     qty = lambda name: g.locator(".items li", has_text=name).locator(".qty b").inner_text()
-    wait_txt = lambda t: g.wait_for_selector(f"text={t}")
+    wait_txt = lambda t: g.wait_for_selector(f"text={t}", timeout=15000)  # 等某句字出現最多 15 秒：GitHub 機器慢時 6 秒會誤報，真的沒出現還是會失敗
     noover = lambda k: ok(g.evaluate("document.documentElement.scrollWidth<=innerWidth"), f"{k} 沒有橫向溢出")
     g.goto(URL); wait_txt("還沒有任何牙材"); shot("01-empty"); ok(True, "空白開始")
 
